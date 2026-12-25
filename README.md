@@ -98,6 +98,23 @@ print(engine.numbers.toJson());
 print(engine.report());
 ```
 
+The input opens beside the running output, on one clock; `graph.io` as a source
+then carries what it hears:
+
+```dart
+final engine = AudEngine(config: const AudEngineConfig(inputChannels: 1));
+engine.start();
+await engine.session.requestPermission();
+await engine.openInput();
+print(engine.roundTripFrames); // from a played sound back to the input
+await engine.closeInput();
+```
+
+The output fades out, the stream changes, the output fades in again; nodes,
+parameters, transport and the sample clock go on. `measurement` in the config
+asks iOS for an input without its processing. The app needs the permissions
+`aud_audio_io` names.
+
 A governor keeps a budget of voices within what the device renders in its
 block (ticket 29). The app binds the budget of a DSP package - the voice
 budget of the sampler nodes of `aud_dsp_sampler` - to `AudLoadBudget`:
@@ -175,6 +192,11 @@ flutter test integration_test/sampler_test.dart -d <device> \
   suspends the graph, prepares it again, resumes it and acknowledges the
   format's generation to the stream. Interruptions and lost devices
   suspend the graph until the stream reports them over.
+- `openInput` and `closeInput` replace the stream: the graph fades its output
+  out, the output stream gives way to a duplex stream or back, and the new one
+  starts at the next sample position but one. The leap of one frame tells a
+  node that records that the signal broke. A failed change brings the old
+  stream back.
 - Shutdown reverses start-up: stream, graph, session. Before, the engine
   tells its extensions (`AudEngineExtension`, e.g. the MIDI bridge of
   [`aud_audio_with_midi`](https://github.com/audaudio/aud_audio_with_midi)), newest

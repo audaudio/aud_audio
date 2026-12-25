@@ -102,6 +102,23 @@ print(engine.numbers.toJson());
 print(engine.report());
 ```
 
+Der Eingang öffnet neben dem laufenden Ausgang, auf einer Uhr; `graph.io` als
+Quelle trägt dann, was er hört:
+
+```dart
+final engine = AudEngine(config: const AudEngineConfig(inputChannels: 1));
+engine.start();
+await engine.session.requestPermission();
+await engine.openInput();
+print(engine.roundTripFrames); // from a played sound back to the input
+await engine.closeInput();
+```
+
+Der Ausgang blendet aus, der Stream wechselt, der Ausgang blendet wieder ein;
+Knoten, Parameter, Transport und Sample-Uhr laufen weiter. `measurement` in der
+Konfiguration bittet iOS um einen Eingang ohne seine Bearbeitung. Die App
+braucht die Berechtigungen, die `aud_audio_io` nennt.
+
 Ein Governor hält ein Budget an Stimmen in dem, was das Gerät in seinem
 Block rendert (Ticket 29). Die App bindet das Budget eines DSP-Pakets - das
 Stimmenbudget der Sampler-Knoten von `aud_dsp_sampler` - an
@@ -182,6 +199,11 @@ flutter test integration_test/sampler_test.dart -d <device> \
   bestätigt dem Stream die Generation des Formats. Unterbrechungen und
   verlorene Geräte suspendieren den Graphen, bis der Stream ihr Ende
   meldet.
+- `openInput` und `closeInput` ersetzen den Stream: Der Graph blendet seinen
+  Ausgang aus, der Ausgabe-Stream weicht einem Duplex-Stream oder umgekehrt,
+  und der neue beginnt eine Sample-Position hinter der nächsten. Der Sprung um
+  einen Frame sagt einem Knoten, der aufnimmt, dass das Signal abriss. Nach
+  einem gescheiterten Wechsel kommt der alte Stream zurück.
 - Das Herunterfahren kehrt den Start um: Stream, Graph, Session. Vorher
   sagt die Engine es ihren Erweiterungen (`AudEngineExtension`, z. B. der
   MIDI-Brücke von

@@ -6,8 +6,9 @@
 
 - Open and close an input beside the running output
 - Show nodes the change of the stream as a gap
+- Document the input of the engine
 
-The clock leaps one frame when an input opens or closes, so that a node that records notices
+README and blog post on openInput, closeInput and roundTripFrames
 
 ## 1.0.1 - 2026-12-25
 
