@@ -18,7 +18,7 @@ dependencies:
     git:
       url: git@github.com:audaudio/aud_dsp_sampler.git
       tag_pattern: "{{version}}"
-    version: ^1.0.0
+    version: ^1.0.1
   aud_midi_standard: ^1.0.0
   path_provider: ^2.1.6
 
