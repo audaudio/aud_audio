@@ -5,6 +5,7 @@
 ### Changed
 
 - Upgrade the SDK, the dependencies and the DNA
+- Tidy up a comment in the pubspec
 
 ## 1.0.0 - 2026-11-14
 
