@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 - 2026-12-25
 
 ### Changed
 
@@ -74,7 +74,6 @@
 
 - Upgrade aud_midi and aud_midi_standard in the example
 
-
 ## 0.5.0 - 2026-10-28
 
 ### Changed
@@ -109,7 +108,6 @@
 
 - Keep test within the test_api that flutter_test pins
 
-
 ## 0.4.5 - 2026-10-24
 
 ### Changed
@@ -140,7 +138,6 @@
 - Add clearer words for the raised start units
 
 - The README says which start units ticket 30 raised
-
 
 ## 0.4.2 - 2026-10-14
 
@@ -181,7 +178,6 @@
 - The config names its broken assertion; AudLoadSample.fromJson after its constructor
 
 - The API of the governor and the inputs of the start budgets in the READMEs; the web fixture uses the governor
-
 
 ## 0.4.1 - 2026-10-13
 
@@ -249,7 +245,6 @@
 
 - Example: Bluetooth MIDI on Android needs the permissions to scan and to connect, or the location below Android 12
 
-
 ## 0.3.0 - 2026-10-12
 
 ### Added
@@ -313,7 +308,6 @@
 - README.md, README.de.md and example/README.md show the measuring command of sampler_test.dart with AUD_WARMUP_SECONDS
 
 - example/README.md describes both pages and both integration tests
-
 
 ## 0.2.0 - 2026-10-09
 
