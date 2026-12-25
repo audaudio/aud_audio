@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 - 2026-12-25
+
+### Changed
+
+- Open and close an input beside the running output
+- Show nodes the change of the stream as a gap
+- Document the input of the engine
+
 ## 1.0.1 - 2026-12-25
 
 ### Changed

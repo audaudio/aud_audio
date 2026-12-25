@@ -18,15 +18,22 @@ void main() {
 
   AudEngineFfi open({
     double sampleRate = 0,
+    int inputChannels = 0,
+    int bufferFrames = 0,
+    bool manualClock = true,
+    int fadeFrames = 0,
     List<AudNodePackage> packages = const [],
   }) {
     final engine = AudEngineFfi(
       config: AudEngineConfig(
         backend: AudIoBackend.nullDevice,
         outputChannels: 1,
+        inputChannels: inputChannels,
         sampleRate: sampleRate,
+        bufferFrames: bufferFrames,
         maxFrames: 256,
-        manualClock: true,
+        manualClock: manualClock,
+        graphOptions: AudGraphOptions(fadeFrames: fadeFrames),
       ),
       packages: packages,
     );
@@ -542,6 +549,356 @@ void main() {
           ]),
           (running: 1, failed: 2, timeMaxNs: 8000),
         );
+      });
+    });
+
+    group('opens an input beside the output', () {
+      /// Plays on the manual clock while [change] waits for the device;
+      /// returns what the engine rendered meanwhile, block by block.
+      Future<List<Float32List>> playDuring(
+        AudEngineFfi engine,
+        Future<void> change, {
+        int frames = 64,
+      }) async {
+        final blocks = <Float32List>[];
+        var done = false;
+        final finished = change.whenComplete(() => done = true);
+        final first = engine.stream;
+        var host = AudClock.nowNs();
+        while (!done) {
+          final stream = engine.stream;
+          if (identical(stream, first) && !stream.isClosed) {
+            blocks.add(stream.debugProcess(frames: frames, hostTimeNs: host));
+            host += (frames * 1e9 / engine.format.sampleRate).round();
+          }
+          await Future<void>.delayed(Duration.zero);
+        }
+        await finished;
+        return blocks;
+      }
+
+      AudNode tapOfInput(AudGraph graph) {
+        final tap = graph.createNode(
+          'aud.graph.tap',
+          inputChannels: const [1],
+          outputChannels: const [1],
+        );
+        graph.transaction((tx) => tx.connect(graph.io, tap));
+        return tap;
+      }
+
+      test('what it plays is back after roundTripFrames', () async {
+        for (final buffer in [128, 480]) {
+          final engine = open(inputChannels: 1, bufferFrames: buffer);
+          final osc = build(engine.graph).osc;
+          final tap = tapOfInput(engine.graph);
+          engine.start();
+          expect(engine.isInputOpen, isFalse);
+          expect(engine.roundTripFrames, 0);
+          await playDuring(engine, engine.openInput());
+          expect(engine.isInputOpen, isTrue);
+          expect(engine.stream.format.direction, AudIoDirection.duplex);
+          // Blocks as long as the graph renders, so that the tap and the
+          // output end together.
+          final played = <double>[];
+          var host = AudClock.nowNs();
+          for (var i = 0; i < 40; i++) {
+            played.addAll(
+              engine.stream.debugProcess(frames: 240, hostTimeNs: host),
+            );
+            host += (240 * 1e9 / engine.format.sampleRate).round();
+          }
+          final trip = engine.roundTripFrames;
+          expect(trip, 2 * buffer);
+          final heard = engine.graph.readTap(tap, frames: 1024);
+          final from = played.length - heard.length - trip;
+          expect(heard, played.sublist(from, from + heard.length));
+          expect(peak(heard), greaterThan(0.1));
+          expect(engine.graph.nodes, contains(osc));
+          await playDuring(engine, engine.closeInput());
+          expect(engine.isInputOpen, isFalse);
+          expect(engine.roundTripFrames, 0);
+          expect(engine.stream.format.direction, AudIoDirection.output);
+          play(engine, 1024);
+          expect(peak(engine.graph.readTap(tap, frames: 1024)), 0);
+        }
+      });
+
+      for (final (buffer, fade) in [(64, 0), (480, 0), (64, 960)]) {
+        test('fades out before the stream closes, $buffer/$fade', () async {
+          final engine = open(
+            inputChannels: 1,
+            bufferFrames: buffer,
+            fadeFrames: fade,
+          );
+          build(engine.graph);
+          engine.start();
+          play(engine, 4800);
+          for (final change in [engine.openInput, engine.closeInput]) {
+            final blocks = await playDuring(engine, change(), frames: buffer);
+            final out = [for (final block in blocks) ...block];
+            expect(peak(blocks.first), greaterThan(0.01));
+            // All that is still on its way to the output is silent.
+            final latency = engine.stream.format.bufferFrames;
+            expect(out.length, greaterThan((fade == 0 ? 240 : fade) + latency));
+            expect(
+              out.sublist(out.length - latency),
+              everyElement(0),
+              reason: '$out',
+            );
+            // The new stream starts at 0 and comes back to the full level.
+            final after = play(engine, 4800);
+            expect(after.first.abs(), lessThan(0.01));
+            expect(peak(after), greaterThan(0.1));
+          }
+        });
+      }
+
+      test('the graph, its clock and the transport go on', () async {
+        final engine = open(inputChannels: 1);
+        final nodes = build(engine.graph);
+        engine
+          ..start()
+          ..graph.transport(const AudTransportRequest.start());
+        play(engine, 48000);
+        final beat = engine.graph.transportState.beat;
+        for (final change in [engine.openInput, engine.closeInput]) {
+          final position = engine.graph.samplePosition;
+          await playDuring(engine, change());
+          final at = engine.graph.samplePosition;
+          expect(at, greaterThan(position));
+          play(engine, 480);
+          // The change is a gap of a frame, which a node can see.
+          expect(engine.graph.samplePosition, at + 1 + 480);
+        }
+        // Two changes play some milliseconds, not a second time the second.
+        final now = engine.graph.transportState.beat;
+        expect(now, greaterThan(beat));
+        expect(now - beat, lessThan(beat));
+        expect(engine.graph.nodes, [nodes.osc, nodes.filter]);
+        // The parameters too: it still plays 440 Hz.
+        expect(
+          risingCrossings(play(engine, 48000)),
+          inInclusiveRange(439, 441),
+        );
+        expect(engine.counters.renderErrors, 0);
+      });
+
+      test('before the start and while stopped', () async {
+        final engine = open(inputChannels: 1);
+        build(engine.graph);
+        await engine.openInput();
+        expect(engine.state, AudEngineState.created);
+        expect(engine.isInputOpen, isTrue);
+        engine.prepare();
+        await engine.closeInput();
+        expect(engine.state, AudEngineState.prepared);
+        await engine.openInput();
+        engine.start();
+        expect(engine.state, AudEngineState.running);
+        expect(peak(play(engine, 4800)), greaterThan(0.1));
+        engine.stop();
+        await engine.closeInput();
+        expect(engine.state, AudEngineState.stopped);
+        engine.start();
+        expect(peak(play(engine, 4800)), greaterThan(0.1));
+        await engine.closeInput();
+        expect(engine.isInputOpen, isFalse);
+      });
+
+      test('an app that faded out stays silent', () async {
+        final engine = open(inputChannels: 1);
+        build(engine.graph);
+        engine.start();
+        play(engine, 480);
+        engine.graph.fadeOutput(audible: false);
+        await playDuring(engine, engine.openInput());
+        expect(engine.graph.outputAudible, isFalse);
+        expect(peak(play(engine, 4800)), 0);
+      });
+
+      test('refuses without a channel, twice and while suspended', () async {
+        await expectLater(open().openInput(), throwsStateError);
+        final engine = open(inputChannels: 1);
+        engine.start();
+        final opening = engine.openInput();
+        await expectLater(engine.openInput(), throwsStateError);
+        await expectLater(engine.closeInput(), throwsStateError);
+        await playDuring(engine, opening);
+        await expectLater(engine.openInput(), throwsStateError);
+        engine.session.interrupt();
+        await reach(engine, AudEngineState.suspended);
+        await expectLater(engine.closeInput(), throwsStateError);
+        engine.dispose();
+        await expectLater(engine.openInput(), throwsStateError);
+        await expectLater(engine.closeInput(), throwsStateError);
+        expect(engine.roundTripFrames, 0);
+      });
+
+      test(
+        'an interruption while it fades refuses, the output is back',
+        () async {
+          final engine = open(inputChannels: 1);
+          build(engine.graph);
+          engine.start();
+          final opening = expectLater(engine.openInput(), throwsStateError);
+          engine.session.interrupt();
+          await opening;
+          engine.session.resume();
+          await reach(engine, AudEngineState.running);
+          await _waitFor(() => engine.stream.state == AudIoState.running);
+          expect(engine.isInputOpen, isFalse);
+          expect(peak(play(engine, 4800)), greaterThan(0.1));
+        },
+      );
+
+      test('without the permission the output plays on', () async {
+        final engine = open(inputChannels: 1);
+        build(engine.graph);
+        engine.start();
+        final told = engine.notifications
+            .firstWhere((n) => n.type == AudIoNotificationType.permission)
+            .timeout(timeout);
+        engine.session.inject(
+          AudIoFault.permission,
+          AudIoPermission.denied.code,
+        );
+        expect((await told).permission, AudIoPermission.denied);
+        final stream = engine.stream;
+        await expectLater(
+          engine.openInput(),
+          throwsA(
+            isA<AudIoException>().having(
+              (e) => e.code,
+              'code',
+              AUD_IO_ERROR_PERMISSION,
+            ),
+          ),
+        );
+        expect(engine.stream, same(stream));
+        expect(engine.isInputOpen, isFalse);
+        expect(peak(play(engine, 4800)), greaterThan(0.1));
+      });
+
+      for (final fault in [AudIoFault.failOpen, AudIoFault.failStart]) {
+        test('${fault.name}: the output is back', () async {
+          final engine = open(inputChannels: 1);
+          build(engine.graph);
+          engine.start();
+          engine.session.inject(fault, 1);
+          await playDuring(
+            engine,
+            expectLater(engine.openInput(), throwsA(isA<AudIoException>())),
+          );
+          expect(engine.isInputOpen, isFalse);
+          expect(engine.stream.format.direction, AudIoDirection.output);
+          expect(engine.state, AudEngineState.running);
+          expect(peak(play(engine, 4800)), greaterThan(0.1));
+        });
+      }
+
+      test('no stream at all: the engine starts again on demand', () async {
+        final engine = open(inputChannels: 1);
+        build(engine.graph);
+        engine.start();
+        engine.session.inject(AudIoFault.failOpen, 2);
+        await playDuring(
+          engine,
+          expectLater(engine.openInput(), throwsA(isA<AudIoException>())),
+        );
+        expect(engine.stream.isClosed, isTrue);
+        expect(engine.state, AudEngineState.suspended);
+        expect(engine.roundTripFrames, 0);
+        engine.start();
+        expect(engine.state, AudEngineState.running);
+        expect(peak(play(engine, 4800)), greaterThan(0.1));
+        // The same from a stop.
+        engine.session.inject(AudIoFault.failOpen, 2);
+        await playDuring(
+          engine,
+          expectLater(engine.openInput(), throwsA(isA<AudIoException>())),
+        );
+        engine
+          ..stop()
+          ..start();
+        expect(peak(play(engine, 4800)), greaterThan(0.1));
+      });
+
+      test('notifications goes on across the streams', () async {
+        final engine = open(inputChannels: 1);
+        build(engine.graph);
+        final log = <String>[];
+        engine
+          ..addExtension(_Extension('a', log))
+          ..start();
+        final routes = <int>[];
+        engine.notifications
+            .where(
+              (n) =>
+                  n.type == AudIoNotificationType.routeChanged ||
+                  n.type == AudIoNotificationType.recovered,
+            )
+            .listen((n) => routes.add(n.streamId));
+        for (final change in [null, engine.openInput, engine.closeInput]) {
+          if (change != null) await playDuring(engine, change());
+          final id = engine.stream.id;
+          engine.session.inject(AudIoFault.route);
+          await _waitFor(() => routes.contains(id));
+          await _waitFor(
+            () =>
+                engine.stream.state == AudIoState.running &&
+                engine.state == AudEngineState.running,
+          );
+        }
+        expect(routes.toSet(), hasLength(3));
+        expect(log.where((l) => l.startsWith('a timing')), isNotEmpty);
+      });
+
+      test('follows a rate that changed with the input', () async {
+        final engine = open(inputChannels: 1);
+        build(engine.graph);
+        await engine.openInput();
+        engine.start();
+        final changed = next(engine, AudIoNotificationType.formatChanged);
+        engine.session.inject(AudIoFault.sampleRate, 44100);
+        await changed;
+        await _waitFor(() => engine.graph.sampleRate == 44100);
+        await _waitFor(() => engine.stream.state == AudIoState.running);
+        expect(engine.isInputOpen, isTrue);
+        await playDuring(engine, engine.closeInput());
+        expect(engine.format.sampleRate, engine.graph.sampleRate);
+        final out = play(engine, engine.format.sampleRate.round());
+        expect(risingCrossings(out), inInclusiveRange(430, 441));
+      });
+
+      test('prepares the graph for the rate the input brought', () async {
+        final engine = open(inputChannels: 1)..prepare();
+        expect(engine.graph.sampleRate, 48000);
+        engine.session.inject(AudIoFault.sampleRate, 44100);
+        await engine.openInput();
+        expect(engine.stream.format.sampleRate, 44100);
+        expect(engine.graph.sampleRate, 44100);
+        engine.start();
+        expect(engine.state, AudEngineState.running);
+      });
+
+      test('on a device with a clock of its own', () async {
+        final engine = open(inputChannels: 1, manualClock: false);
+        build(engine.graph);
+        engine.start();
+        await engine.openInput();
+        expect(engine.roundTripFrames, greaterThan(0));
+        await engine.closeInput();
+        expect(engine.state, AudEngineState.running);
+      });
+
+      test('disposed while it opens', () async {
+        final engine = open(inputChannels: 1);
+        engine.start();
+        final opening = expectLater(engine.openInput(), throwsStateError);
+        engine.dispose();
+        await opening;
+        expect(engine.isInputOpen, isFalse);
       });
     });
 

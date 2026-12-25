@@ -21,7 +21,8 @@ import 'aud_node_package.dart';
 
 // #############################################################################
 /// The Audanika Audio Engine: a graph of `aud_audio_graph` rendered by an
-/// output stream of `aud_audio_io`, with the DSP packages of the app.
+/// output stream of `aud_audio_io`, with the DSP packages of the app, and
+/// on demand with an input beside the output ([openInput]).
 ///
 /// The engine opens a session and a stream, creates the graph and hands
 /// the graph's render function to the stream. It keeps the lifecycle of
@@ -61,8 +62,15 @@ abstract interface class AudEngine {
   /// The session of the engine.
   AudIoSession get session;
 
-  /// The output stream that renders the graph.
+  /// The stream that renders the graph. [openInput] and [closeInput] put
+  /// another in its place, whose counters start anew; [notifications] goes
+  /// on across them.
   AudIoStream get stream;
+
+  /// The notifications of the session and of the stream that renders the
+  /// graph, whichever it is: the permission, interruptions, changes of the
+  /// route and the format. The engine has acted on one before it is here.
+  Stream<AudIoNotification> get notifications;
 
   /// The graph.
   AudGraph get graph;
@@ -96,6 +104,37 @@ abstract interface class AudEngine {
 
   /// The extensions, in the order they were added.
   List<AudEngineExtension> get extensions;
+
+  // ...........................................................................
+  /// Whether the input is open.
+  bool get isInputOpen;
+
+  /// The frames from the moment the graph renders a sound to the moment the
+  /// same sound, played by the output and heard by the input, is back at the
+  /// input bus: the output latency plus the input latency that the stream
+  /// reported with its last block. 0 while the input is closed.
+  int get roundTripFrames;
+
+  /// Opens the default input beside the output, on one clock: the first
+  /// output bus of `graph.io` as a source then carries what the input hears.
+  /// Needs [AudEngineConfig.inputChannels] and the microphone permission;
+  /// ask for it with `session.requestPermission()`.
+  ///
+  /// The engine fades the output out, changes the stream and fades in again,
+  /// unless the app had faded the graph out itself. The nodes, their
+  /// parameters and the transport stay, and the sample clock goes on where
+  /// it stood. While the engine runs the future completes once the input
+  /// delivers, so that [roundTripFrames] holds.
+  ///
+  /// Throws an [AudIoException] without the permission or when the input
+  /// does not open - the output plays on then -, a [StateError] when it is
+  /// open already, while it opens or closes, for an engine without input
+  /// channels, and while an interruption or a recovery holds the engine.
+  Future<void> openInput();
+
+  /// Closes the input as [openInput] opens it; does nothing when it is
+  /// closed.
+  Future<void> closeInput();
 
   // ...........................................................................
   /// Adds [extension]; it hears the lifecycle from now on and is told
