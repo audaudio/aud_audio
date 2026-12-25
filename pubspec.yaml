@@ -30,12 +30,12 @@ dependencies:
     git:
       url: git@github.com:audaudio/aud_audio_graph.git
       tag_pattern: "{{version}}"
-    version: ^1.0.1
+    version: ^1.1.0
   aud_audio_io:
     git:
       url: git@github.com:audaudio/aud_audio_io.git
       tag_pattern: "{{version}}"
-    version: ^1.0.1
+    version: ^1.1.0
   aud_audio_web:
     git:
       url: git@github.com:audaudio/aud_audio_web.git
