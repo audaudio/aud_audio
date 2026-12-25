@@ -10,7 +10,7 @@ environment:
   flutter: ">=3.50.0"
 
 # The first 0.x releases target iOS and Android (release-001); macOS
-# joins with the Audanika Mac app (release-005).
+# joins with the VST3 shell (release-005).
 platforms:
   android:
   ios:
