@@ -36,29 +36,23 @@ packages:
   aud_audio_core:
     dependency: "direct main"
     description:
-      path: "."
-      resolved-ref: "13762d74b72a963b6686234e9f3e27cc831c439c"
-      tag-pattern: "{{version}}"
-      url: "git@github.com:audaudio/aud_audio_core.git"
-    source: git
+      path: "../aud_audio_core"
+      relative: true
+    source: path
     version: "1.0.0"
   aud_audio_graph:
     dependency: "direct main"
     description:
-      path: "."
-      resolved-ref: "436c4582f06dea6fe7abb666da9b23c6edd2acb9"
-      tag-pattern: "{{version}}"
-      url: "git@github.com:audaudio/aud_audio_graph.git"
-    source: git
+      path: "../aud_audio_graph"
+      relative: true
+    source: path
     version: "1.0.0"
   aud_audio_io:
     dependency: "direct main"
     description:
-      path: "."
-      resolved-ref: "06c3f5fdb497029fbbfc5fcf8e60f50267d27c38"
-      tag-pattern: "{{version}}"
-      url: "git@github.com:audaudio/aud_audio_io.git"
-    source: git
+      path: "../aud_audio_io"
+      relative: true
+    source: path
     version: "1.0.0"
   aud_audio_web:
     dependency: "direct main"
@@ -72,11 +66,9 @@ packages:
   aud_dsp_sampler:
     dependency: "direct dev"
     description:
-      path: "."
-      resolved-ref: "921207a7932ecd30ae2b8c5f2d1c5a81ec595d11"
-      tag-pattern: "{{version}}"
-      url: "git@github.com:audaudio/aud_dsp_sampler.git"
-    source: git
+      path: "../aud_dsp_sampler"
+      relative: true
+    source: path
     version: "1.0.0"
   aud_midi_standard:
     dependency: transitive
