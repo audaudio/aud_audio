@@ -18,6 +18,7 @@ import 'aud_engine_factory_stub.dart'
 import 'aud_engine_numbers.dart';
 import 'aud_engine_state.dart';
 import 'aud_node_package.dart';
+import 'aud_routing.dart';
 
 // #############################################################################
 /// The Audanika Audio Engine: a graph of `aud_audio_graph` rendered by an
@@ -115,10 +116,13 @@ abstract interface class AudEngine {
   /// reported with its last block. 0 while the input is closed.
   int get roundTripFrames;
 
-  /// Opens the default input beside the output, on one clock: the first
-  /// output bus of `graph.io` as a source then carries what the input hears.
-  /// Needs [AudEngineConfig.inputChannels] and the microphone permission;
-  /// ask for it with `session.requestPermission()`.
+  /// Opens the input beside the output, on one clock: the output buses of
+  /// `graph.io` as a source then carry what the input hears. Needs
+  /// [AudEngineConfig.inputChannels] or [AudEngineConfig.inputBuses] and the
+  /// microphone permission; ask for it with `session.requestPermission()`.
+  ///
+  /// The input is the one chosen last, by [AudEngineConfig.inputDeviceId] or
+  /// [chooseInput]; [deviceId] chooses another.
   ///
   /// The engine fades the output out, changes the stream and fades in again,
   /// unless the app had faded the graph out itself. The nodes, their
@@ -130,11 +134,82 @@ abstract interface class AudEngine {
   /// does not open - the output plays on then -, a [StateError] when it is
   /// open already, while it opens or closes, for an engine without input
   /// channels, and while an interruption or a recovery holds the engine.
-  Future<void> openInput();
+  Future<void> openInput({String? deviceId});
 
   /// Closes the input as [openInput] opens it; does nothing when it is
   /// closed.
   Future<void> closeInput();
+
+  // ...........................................................................
+  /// The devices of the platform with their channels and rates.
+  List<AudIoDevice> get devices;
+
+  /// The devices whenever one comes or goes.
+  Stream<List<AudIoDevice>> get deviceChanges;
+
+  /// Whether [chooseOutput] can choose; false on iOS, where the system
+  /// routes the output.
+  bool get choosesOutput;
+
+  /// The devices the app chose, those the engine is on, and the routes they
+  /// have no channel for.
+  AudRouting get routing;
+
+  /// The [routing] whenever it changes: by a choice, a new map, a device that
+  /// goes, a new default device, an input that opens or closes.
+  Stream<AudRouting> get routingChanges;
+
+  /// Plays on the output [deviceId]; null follows the default output.
+  ///
+  /// The engine fades the output out, changes the device and fades in again,
+  /// unless the app had faded the graph out itself. The nodes, their
+  /// parameters and the transport stay and the clock goes on; the graph is
+  /// prepared again when the rate is another. An engine that does not run
+  /// changes at once. The future completes when the device plays.
+  ///
+  /// Throws an [AudIoException] for a device that is not there or does not
+  /// open - the engine plays on where it was -, a [StateError] while another
+  /// change of a device or of the input goes on, and while an interruption or
+  /// a recovery holds the engine.
+  /// Throws an [UnsupportedError] for a device where the system chooses the
+  /// output ([choosesOutput]).
+  ///
+  /// When the device goes later, the engine plays on the default output and
+  /// [routing] says so. It does not go back by itself.
+  Future<void> chooseOutput(String? deviceId);
+
+  /// Records from the input [deviceId]; null follows the default input. While
+  /// the input is closed the choice holds for the next [openInput].
+  ///
+  /// The engine fades the output out, changes the device and fades in again,
+  /// unless the app had faded the graph out itself. The nodes, their
+  /// parameters and the transport stay and the clock goes on; the graph is
+  /// prepared again when the rate is another. An engine that does not run
+  /// changes at once. The future completes when the device plays.
+  ///
+  /// Throws an [AudIoException] for a device that is not there or does not
+  /// open - the engine plays on where it was -, a [StateError] while another
+  /// change of a device or of the input goes on, and while an interruption or
+  /// a recovery holds the engine.
+  /// When the device goes later, the engine records from the default input
+  /// and [routing] says so. It does not go back by itself.
+  Future<void> chooseInput(String? deviceId);
+
+  /// Moves the output buses to other channels of the device, with a fade of
+  /// 5 ms while the engine plays. Two buses on the same channel add up; a
+  /// route to a channel the device does not have is silent and among
+  /// [AudRouting.missingOutputs].
+  ///
+  /// Throws a [StateError] for an engine without
+  /// [AudEngineConfig.outputBuses] and an [ArgumentError] for a map the buses
+  /// cannot have.
+  void setOutputMap(AudChannelMap map);
+
+  /// Lets the input buses record other channels of the device, as
+  /// [setOutputMap] does for the output; every bus hears the same block. The
+  /// map holds for the next [openInput] while the input is closed. Needs
+  /// [AudEngineConfig.inputBuses].
+  void setInputMap(AudChannelMap map);
 
   // ...........................................................................
   /// Adds [extension]; it hears the lifecycle from now on and is told

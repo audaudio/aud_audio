@@ -115,6 +115,37 @@ parameters, transport and the sample clock go on. `measurement` in the config
 asks iOS for an input without its processing. The app needs the permissions
 `aud_audio_io` names.
 
+The app chooses the devices while the engine plays, and maps several buses of
+`graph.io` to the channels of the device:
+
+```dart
+final engine = AudEngine(
+  config: const AudEngineConfig(outputBuses: [2, 2], inputBuses: [1, 1]),
+);
+engine.start();
+final interface = engine.devices.firstWhere((d) => d.maxInputChannels >= 5);
+if (engine.choosesOutput) await engine.chooseOutput(interface.id);
+await engine.openInput(deviceId: interface.id);
+// The inputs 1 and 5 on a bus each; bus 1 of the output on 3 and 4.
+engine.setInputMap(
+  AudChannelMap.consecutive(const [1, 1]).withBus(1, channels: 1, first: 4),
+);
+engine.setOutputMap(
+  AudChannelMap.stacked(const [2, 2]).withBus(1, channels: 2, first: 2),
+);
+engine.routingChanges.listen((routing) {
+  if (routing.outputFellBack) print('Now on ${routing.output?.name}');
+});
+```
+
+`routing` says what is chosen, what is in use and which routes of a map the
+device has no channel for; those stay silent. A device that goes gives way to
+the default one until the app chooses again. A map needs `outputBuses` or
+`inputBuses` in the config; without them the engine has one bus per direction,
+as before. On iOS the system chooses the output, and `chooseOutput` with an id
+throws. The platforms and what was tested are in the README of
+[`aud_audio_io`](https://github.com/audaudio/aud_audio_io).
+
 A governor keeps a budget of voices within what the device renders in its
 block (ticket 29). The app binds the budget of a DSP package - the voice
 budget of the sampler nodes of `aud_dsp_sampler` - to `AudLoadBudget`:
@@ -197,6 +228,10 @@ flutter test integration_test/sampler_test.dart -d <device> \
   starts at the next sample position but one. The leap of one frame tells a
   node that records that the signal broke. A failed change brings the old
   stream back.
+- `chooseOutput` and `chooseInput` keep the stream: the output fades out, the
+  stream reopens on the other device, the graph is prepared when the rate is
+  another one, and the output fades in. A device that does not open leaves the
+  engine on the last one.
 - Shutdown reverses start-up: stream, graph, session. Before, the engine
   tells its extensions (`AudEngineExtension`, e.g. the MIDI bridge of
   [`aud_audio_with_midi`](https://github.com/audaudio/aud_audio_with_midi)), newest

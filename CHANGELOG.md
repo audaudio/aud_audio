@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 - 2026-12-25
+
+### Changed
+
+- Choose the devices and map the buses of the engine
+- Document the choice of devices and the maps
+- End a choice of a device also during an interruption
+
 ## 1.1.0 - 2026-12-25
 
 ### Changed

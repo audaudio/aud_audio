@@ -47,6 +47,64 @@ void main() {
       expect(stream.followFormat, isFalse);
     });
 
+    test('streamConfigFor() hands the buses, maps and devices on', () {
+      const config = AudEngineConfig(
+        outputBuses: [2, 1],
+        inputBuses: [1, 1],
+        outputDeviceId: 'out',
+        inputDeviceId: 'in',
+      );
+      expect(config.outputWidths, [2, 1]);
+      expect(config.inputWidths, [1, 1]);
+      final output = config.streamConfig;
+      expect(output.outputDeviceId, 'out');
+      expect(output.outputBuses, [2, 1]);
+      expect(output.outputMap, AudChannelMap.stacked(const [2, 1]));
+      expect(output.inputDeviceId, isNull);
+      expect(output.inputBuses, isNull);
+      expect(output.inputMap, isNull);
+
+      final moved = AudChannelMap.consecutive(const [2, 1]);
+      final duplex = config.streamConfigFor(
+        input: true,
+        inputDeviceId: 'other',
+        outputMap: moved,
+      );
+      expect(duplex.outputDeviceId, isNull);
+      expect(duplex.inputDeviceId, 'other');
+      expect(duplex.outputMap, moved);
+      expect(duplex.inputBuses, [1, 1]);
+      expect(duplex.inputMap, AudChannelMap.consecutive(const [1, 1]));
+    });
+
+    test('without buses the stream has no map', () {
+      const config = AudEngineConfig(inputChannels: 1);
+      expect(config.outputWidths, [2]);
+      expect(config.inputWidths, [1]);
+      expect(const AudEngineConfig().inputWidths, isEmpty);
+      final stream = config.streamConfigFor(
+        input: true,
+        outputMap: AudChannelMap.stacked(const [2]),
+        inputMap: AudChannelMap.stacked(const [1]),
+      );
+      expect(stream.outputBuses, isNull);
+      expect(stream.outputMap, isNull);
+      expect(stream.inputBuses, isNull);
+      expect(stream.inputMap, isNull);
+    });
+
+    test('refuses a map without buses', () {
+      final map = AudChannelMap.stacked(const [2]);
+      expect(
+        () => AudEngineConfig(outputMap: map),
+        throwsA(isA<AssertionError>()),
+      );
+      expect(
+        () => AudEngineConfig(inputMap: map),
+        throwsA(isA<AssertionError>()),
+      );
+    });
+
     test('defaults to the platform, stereo and the device rate', () {
       const config = AudEngineConfig();
       expect(config.backend, AudIoBackend.platform);
@@ -57,6 +115,10 @@ void main() {
       expect(config.listen, isTrue);
       expect(config.recoveryTimeout, Duration.zero);
       expect(config.cacheBudget, isNull);
+      expect(config.outputBuses, isNull);
+      expect(config.inputBuses, isNull);
+      expect(config.outputDeviceId, isNull);
+      expect(config.inputDeviceId, isNull);
     });
   });
 }

@@ -10,6 +10,7 @@
   "domain": [
     "The Audanika Audio Engine",
     "The input: openInput() and closeInput() beside the running output, roundTripFrames",
+    "Devices and channels: chooseOutput() and chooseInput() while the engine plays, the fall-back to the default device, several output and input buses with an AudChannelMap each, AudRouting with what is chosen, in use and missing",
     "The sample cache budget of the process and the numbers of the engine: render time, xruns, command to sound, cache and loads",
     "Engine extensions that live with the engine and close before its graph, and the engine's timing for the control side (ticket 26)",
     "The load governor (ticket 29): AudLoadGovernor sets an AudLoadBudget - e.g. the voice budget of the sampler nodes - from the mean render share, the xruns and the units in use; AudLoadPolicy without timers for simulations; AudDeviceClass reads the device's model, cores, clocks and media performance class for the start budget",
@@ -19,7 +20,7 @@
     "uses": {
       "aud_audio_core": "ABI version, results, clock and value types",
       "aud_audio_graph": "the graph the engine renders, aud_graph_render",
-      "aud_audio_io": "the session, the output stream and the duplex stream while an input is open",
+      "aud_audio_io": "the session, its devices, the output stream and the duplex stream while an input is open, setDevices, AudChannelMap",
       "aud_audio_web": "the web build, a stub until S5",
       "aud_dsp_sampler": "the example app plays the sampler"
     },

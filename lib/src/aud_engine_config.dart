@@ -17,6 +17,17 @@ class AudEngineConfig {
   /// - [outputChannels] the channels of the output and of the graph
   /// - [inputChannels] the channels of the input `AudEngine.openInput` opens
   ///   and of the input bus of the graph; 0: neither
+  /// - [outputBuses] the widths of several output buses, each with its place
+  ///   on the device; null: one bus of [outputChannels]
+  /// - [inputBuses] the widths of several input buses; null: one bus of
+  ///   [inputChannels]
+  /// - [outputMap] the device channels of the [outputBuses]; null: all on the
+  ///   first channels, added up
+  /// - [inputMap] the device channels of the [inputBuses]; null: one bus
+  ///   behind the other
+  /// - [outputDeviceId] the output to play on; null: the default output
+  /// - [inputDeviceId] the input `AudEngine.openInput` opens; null: the
+  ///   default input
   /// - [measurement] iOS: an open input is not processed
   /// - [sampleRate] the requested rate; 0 follows the device
   /// - [bufferFrames] the requested device buffer; 0 lets the platform choose
@@ -44,7 +55,21 @@ class AudEngineConfig {
     this.recoveryTimeout = Duration.zero,
     this.graphOptions = const AudGraphOptions(),
     this.cacheBudget,
+    this.outputBuses,
+    this.inputBuses,
+    this.outputMap,
+    this.inputMap,
+    this.outputDeviceId,
+    this.inputDeviceId,
   }) : assert(outputChannels > 0, 'the graph needs output channels'),
+       assert(
+         outputMap == null || outputBuses != null,
+         'an output map needs the output buses',
+       ),
+       assert(
+         inputMap == null || inputBuses != null,
+         'an input map needs the input buses',
+       ),
        assert(inputChannels >= 0, 'a number of channels, or 0 for no input'),
        assert(
          cacheBudget == null || cacheBudget >= 0,
@@ -99,19 +124,79 @@ class AudEngineConfig {
   /// it is created.
   final int? cacheBudget;
 
+  /// The widths of the output buses of the graph, in the place of
+  /// [outputChannels]; null: one bus without a map, every channel at its
+  /// number. In the graph they are the input buses of `graph.io`:
+  /// `tx.connect(node, graph.io, toBus: 1)`. The number and the widths are
+  /// fixed; `AudEngine.setOutputMap` moves the buses on the device.
+  final List<int>? outputBuses;
+
+  /// The widths of the input buses of the graph, in the place of
+  /// [inputChannels]; null: one bus without a map. In the graph they are the
+  /// output buses of `graph.io`; `AudEngine.setInputMap` picks their inputs.
+  final List<int>? inputBuses;
+
+  /// The device channels of the [outputBuses] at the start; null: every bus
+  /// on the first channels, added up, [AudChannelMap.stacked]. So a bus for
+  /// the headphones is heard on a device of two channels, too.
+  final AudChannelMap? outputMap;
+
+  /// The device channels of the [inputBuses] at the start; null: one bus
+  /// behind the other, [AudChannelMap.consecutive].
+  final AudChannelMap? inputMap;
+
+  /// The output to play on, an [AudIoDevice.id]; null: the default output. A
+  /// device that is not there gives way to the default one, which
+  /// `AudEngine.routing` tells. Not read where the system chooses the output
+  /// (iOS).
+  final String? outputDeviceId;
+
+  /// The input `AudEngine.openInput` opens, an [AudIoDevice.id]; null: the
+  /// default input.
+  final String? inputDeviceId;
+
+  // ...........................................................................
+  /// The widths of the output buses: [outputBuses], or one of
+  /// [outputChannels].
+  List<int> get outputWidths => outputBuses ?? [outputChannels];
+
+  /// The widths of the input buses: [inputBuses], or one of
+  /// [inputChannels]; empty for an engine without an input.
+  List<int> get inputWidths =>
+      inputBuses ?? [if (inputChannels > 0) inputChannels];
+
   /// The stream configuration: an output that holds the render function
   /// after a change of the format until the engine acknowledges it.
-  AudIoStreamConfig get streamConfig => streamConfigFor();
+  AudIoStreamConfig get streamConfig =>
+      streamConfigFor(outputDeviceId: outputDeviceId, outputMap: outputMap);
 
-  /// [streamConfig], or with [input] the input beside the output, on one
-  /// clock; its first block is at [startPosition].
+  /// A stream configuration, with [input] the input beside the output, on
+  /// one clock; its first block is at [startPosition]. The devices and the
+  /// maps are those the engine is on; a map that is null is the one an
+  /// engine starts with.
   AudIoStreamConfig streamConfigFor({
     bool input = false,
     int startPosition = 0,
+    String? outputDeviceId,
+    String? inputDeviceId,
+    AudChannelMap? outputMap,
+    AudChannelMap? inputMap,
   }) => AudIoStreamConfig(
     direction: input ? AudIoDirection.duplex : AudIoDirection.output,
+    outputDeviceId: outputDeviceId,
+    inputDeviceId: input ? inputDeviceId : null,
     outputChannels: outputChannels,
     inputChannels: input ? inputChannels : 0,
+    outputBuses: outputBuses,
+    inputBuses: input ? inputBuses : null,
+    outputMap: switch (outputBuses) {
+      null => null,
+      final buses => outputMap ?? AudChannelMap.stacked(buses),
+    },
+    inputMap: switch (inputBuses) {
+      final buses? when input => inputMap ?? AudChannelMap.consecutive(buses),
+      _ => null,
+    },
     sampleRate: sampleRate,
     bufferFrames: bufferFrames,
     maxFrames: maxFrames,
