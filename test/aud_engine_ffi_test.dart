@@ -1405,6 +1405,30 @@ void main() {
         expect(sounding(engine), {0, 1});
       });
 
+      test(
+        'a choice before the start while the system holds the audio',
+        () async {
+          final engine = engineOn(manualClock: false);
+          engine.prepare();
+          final held = next(engine, AudIoNotificationType.interrupted);
+          engine.session.inject(AudIoFault.interrupt, 1);
+          await held;
+          expect(engine.state, AudEngineState.prepared);
+          await engine.chooseOutput(usb).timeout(timeout);
+          expect(engine.routing.chosenOutput, usb);
+          // It is not stuck: the next choice is taken, too.
+          await engine.chooseOutput(null).timeout(timeout);
+          await engine.chooseOutput(usb).timeout(timeout);
+          final resumed = next(engine, AudIoNotificationType.resumed);
+          engine.session.inject(AudIoFault.interrupt);
+          await resumed;
+          expect(engine.routing.output!.id, usb);
+          engine.start();
+          await reach(engine, AudEngineState.running);
+          expect(engine.format.outputDeviceId, usb);
+        },
+      );
+
       test('disposed while it chooses', () async {
         final engine = engineOn();
         engine.start();
@@ -1440,6 +1464,12 @@ void main() {
         expect(engine.format.outputDeviceId, 'null:out');
         await expectLater(engine.chooseOutput(usb), throwsUnsupportedError);
         await engine.chooseOutput(null);
+      });
+
+      test('names the output the system moved the stream to', () {
+        final engine = engineOn(platform: const _Moved());
+        expect(engine.format.outputDeviceId, 'null:out');
+        expect(engine.routing.output!.id, 'headphones');
       });
 
       test('report() names the devices', () {
@@ -1656,6 +1686,24 @@ class _Plugged extends AudIoPlatform {
   void attach(AudIoSession session) {
     if (channels > 0) session.inject(AudIoFault.hotPlug, channels);
   }
+}
+
+// Lists only the headphones the system plays on, as iOS lists its route.
+class _Moved extends AudIoPlatform {
+  const _Moved() : super.native();
+
+  @override
+  bool? choosesOutput() => false;
+
+  @override
+  List<AudIoDevice> devices() => const [
+    AudIoDevice(
+      id: 'headphones',
+      name: 'Headphones',
+      directions: AudIoDirection.output,
+      isDefaultOutput: true,
+    ),
+  ];
 }
 
 // Keeps the session the engine opens.

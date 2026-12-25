@@ -678,10 +678,6 @@ class AudEngineFfi implements AudEngine {
   static const String _changesAlready =
       'The engine changes a device or its input already';
 
-  /// How much longer than the recovery of the stream the engine waits for a
-  /// device it chose.
-  static const Duration _choiceMargin = Duration(seconds: 1);
-
   void _checkInput() {
     if (_input.widths.isEmpty) {
       throw StateError('The engine has no input: set inputChannels');
@@ -759,19 +755,15 @@ class AudEngineFfi implements AudEngine {
 
   /// Lets the stream reopen on the devices of [_output] and [_input]; the
   /// graph is suspended until it has. Completes when it runs again, or when
-  /// the system holds the audio: the stream then opens them afterwards.
+  /// the system holds the audio: the stream then opens them afterwards. It
+  /// has no time limit of its own: the stream gives up after
+  /// `recoveryTimeout` and tells, but a device that hangs takes longer.
   Future<void> _moveStream() async {
     final runs = _state == AudEngineState.running;
     final stream = _stream;
     final moved = _notifications.stream
         .where((n) => n.streamId == stream.id)
-        .firstWhere((n) => _ends.contains(n.type))
-        .timeout(
-          (config.recoveryTimeout == Duration.zero
-                  ? const Duration(seconds: 5)
-                  : config.recoveryTimeout) +
-              _choiceMargin,
-        );
+        .firstWhere((n) => _ends.contains(n.type));
     _suspend();
     try {
       stream.setDevices(
@@ -779,9 +771,9 @@ class AudEngineFfi implements AudEngine {
         input: _inputOpen ? _input.deviceId : null,
       );
     } on AudIoException {
-      // The stream plays on where it was.
+      // The stream plays on where it was, if it did.
       moved.ignore();
-      _renderOn();
+      if (runs) _renderOn();
       rethrow;
     }
     final AudIoNotification end;
@@ -824,9 +816,13 @@ class AudEngineFfi implements AudEngine {
       if (format.outputFellBack) _output.fellBack = true;
       if (format.inputFellBack && _inputOpen) _input.fellBack = true;
     }
+    // Where the system chooses, it moves a stream that runs without a word
+    // in its format: the output is the one the system plays on.
     final output = format == null
         ? null
-        : _listed(format.outputDeviceId, output: true);
+        : choosesOutput
+        ? _listed(format.outputDeviceId, output: true)
+        : session.devices.where((d) => d.isDefaultOutput).firstOrNull;
     final input = format == null || !_inputOpen
         ? null
         : _listed(format.inputDeviceId, output: false);
