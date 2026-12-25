@@ -662,6 +662,7 @@ void main() {
           ..graph.transport(const AudTransportRequest.start());
         play(engine, 48000);
         final beat = engine.graph.transportState.beat;
+        final start = engine.graph.samplePosition;
         for (final change in [engine.openInput, engine.closeInput]) {
           final position = engine.graph.samplePosition;
           await playDuring(engine, change());
@@ -671,10 +672,12 @@ void main() {
           // The change is a gap of a frame, which a node can see.
           expect(engine.graph.samplePosition, at + 1 + 480);
         }
-        // Two changes play some milliseconds, not a second time the second.
+        // The transport goes on with the clock, two beats a second; it does
+        // not play the second before the changes a second time.
         final now = engine.graph.transportState.beat;
         expect(now, greaterThan(beat));
-        expect(now - beat, lessThan(beat));
+        final seconds = (engine.graph.samplePosition - start) / 48000;
+        expect(now - beat, closeTo(2 * seconds, 0.02));
         expect(engine.graph.nodes, [nodes.osc, nodes.filter]);
         // The parameters too: it still plays 440 Hz.
         expect(
@@ -902,6 +905,553 @@ void main() {
       });
     });
 
+    group('devices and channels', () {
+      const usb = 'null:usb:1';
+
+      // The null devices call back on the manual clock; what the engine opens
+      // finds an interface of [channels] channels.
+      AudEngineFfi engineOn({
+        int channels = 8,
+        List<int>? outputBuses = const [2],
+        List<int>? inputBuses,
+        AudChannelMap? outputMap,
+        AudChannelMap? inputMap,
+        String? outputDeviceId,
+        String? inputDeviceId,
+        bool manualClock = true,
+        Duration recoveryTimeout = Duration.zero,
+        AudIoPlatform? platform,
+      }) {
+        final engine = AudEngineFfi(
+          config: AudEngineConfig(
+            backend: AudIoBackend.nullDevice,
+            outputBuses: outputBuses,
+            inputBuses: inputBuses,
+            outputMap: outputMap,
+            inputMap: inputMap,
+            outputDeviceId: outputDeviceId,
+            inputDeviceId: inputDeviceId,
+            maxFrames: 256,
+            manualClock: manualClock,
+            recoveryTimeout: recoveryTimeout,
+          ),
+          platform: platform ?? _Plugged(channels),
+        );
+        addTearDown(engine.dispose);
+        return engine;
+      }
+
+      // Plays on the manual clock while [change] waits for the device.
+      Future<List<double>> during(
+        AudEngineFfi engine,
+        Future<void> change,
+      ) async {
+        final heard = <double>[];
+        var done = false;
+        final finished = change.whenComplete(() => done = true);
+        finished.ignore();
+        while (!done) {
+          final stream = engine.stream;
+          if (!stream.isClosed && stream.state == AudIoState.running) {
+            try {
+              heard.addAll(
+                stream.debugProcess(frames: 64, hostTimeNs: AudClock.nowNs()),
+              );
+            } on AudIoException {
+              // The worker closed the device just now.
+            }
+          }
+          await Future<void>.delayed(Duration.zero);
+        }
+        await finished;
+        return heard;
+      }
+
+      // The device channels that sound, after a fade has passed.
+      Set<int> sounding(AudEngineFfi engine) {
+        final channels = engine.format.deviceOutputChannels;
+        late Float32List output;
+        for (var i = 0; i < 4; i++) {
+          output = engine.stream.debugProcess(
+            frames: 480,
+            hostTimeNs: AudClock.nowNs(),
+          );
+        }
+        return {
+          for (var i = 0; i < output.length; i++)
+            if (output[i] != 0) i % channels,
+        };
+      }
+
+      // An oscillator of [hz] on the output bus [bus].
+      AudNode tone(AudEngineFfi engine, {int bus = 0, double hz = 440}) {
+        final osc = engine.graph.createNode('aud.graph.oscillator');
+        engine.graph.setParam(osc, 'frequency', hz);
+        engine.graph.transaction(
+          (tx) => tx.connect(osc, engine.graph.io, toBus: bus),
+        );
+        return osc;
+      }
+
+      Matcher noDevice() => throwsA(
+        isA<AudIoException>().having(
+          (e) => e.codeName,
+          'codeName',
+          'AUD_IO_ERROR_NO_DEVICE',
+        ),
+      );
+
+      test('lists the devices and tells when one comes', () async {
+        final engine = engineOn(channels: 0);
+        expect(engine.devices.map((d) => d.id), ['null:out', 'null:in']);
+        final changed = engine.deviceChanges.first.timeout(timeout);
+        engine.session.inject(AudIoFault.hotPlug, 8);
+        final devices = await changed;
+        expect(devices.last.id, usb);
+        expect(devices.last.maxOutputChannels, 8);
+        expect(devices.last.maxInputChannels, 8);
+      });
+
+      test(
+        'chooseOutput(id) keeps the graph, its clock and its transport',
+        () async {
+          final engine = engineOn();
+          final osc = tone(engine);
+          final log = <String>[];
+          engine
+            ..addExtension(_Extension('x', log))
+            ..start()
+            ..graph.transport(const AudTransportRequest.start());
+          _playOn(engine, 4800);
+          final position = engine.graph.samplePosition;
+          final beat = engine.graph.transportState.beat;
+          final stream = engine.stream;
+          log.clear();
+          final routings = <AudRouting>[];
+          final subscription = engine.routingChanges.listen(routings.add);
+          addTearDown(subscription.cancel);
+
+          await during(engine, engine.chooseOutput(usb));
+          expect(engine.stream, same(stream));
+          expect(engine.state, AudEngineState.running);
+          expect(engine.format.outputDeviceId, usb);
+          expect(engine.format.deviceOutputChannels, 8);
+          expect(engine.graph.nodes, [osc]);
+          expect(engine.graph.outputAudible, isTrue);
+          expect(sounding(engine), {0, 1});
+          expect(engine.graph.samplePosition, greaterThan(position));
+          expect(engine.graph.transportState.beat, greaterThan(beat));
+          expect(log, contains('x timing 48000'));
+          expect(engine.routing.chosenOutput, usb);
+          expect(engine.routing.output!.maxOutputChannels, 8);
+          expect(engine.routing.outputFellBack, isFalse);
+          await pumpEventQueue();
+          expect(routings.last, engine.routing);
+
+          await during(engine, engine.chooseOutput(null));
+          expect(engine.format.outputDeviceId, 'null:out');
+          expect(engine.routing.chosenOutput, isNull);
+        },
+      );
+
+      test('a choice fades out before the device changes', () async {
+        final engine = engineOn();
+        tone(engine);
+        engine.start();
+        _playOn(engine, 4800);
+        final out = await during(engine, engine.chooseOutput('null:out'));
+        expect(out.length, greaterThan(480));
+        // Nothing steps further than the tone itself moves in a frame.
+        var step = 0.0;
+        for (var i = 2; i < out.length; i++) {
+          step = max(step, (out[i] - out[i - 2]).abs());
+        }
+        expect(step, lessThan(0.07));
+      });
+
+      test('a device that is gone is refused, the engine plays on', () async {
+        final engine = engineOn(inputBuses: const [1]);
+        tone(engine);
+        engine.start();
+        await expectLater(engine.chooseOutput('nowhere'), noDevice());
+        await expectLater(engine.chooseOutput('null:in'), noDevice());
+        await expectLater(engine.chooseInput('null:out'), noDevice());
+        await expectLater(engine.openInput(deviceId: 'nowhere'), noDevice());
+        expect(engine.state, AudEngineState.running);
+        expect(engine.isInputOpen, isFalse);
+        expect(engine.routing.chosenOutput, isNull);
+        expect(engine.routing.chosenInput, isNull);
+        expect(sounding(engine), {0, 1});
+      });
+
+      test('a device that goes while the output fades is refused', () async {
+        final engine = engineOn();
+        tone(engine);
+        engine.start();
+        final choice = engine.chooseOutput(usb);
+        engine.session.inject(AudIoFault.hotPlug);
+        await expectLater(during(engine, choice), noDevice());
+        expect(engine.state, AudEngineState.running);
+        expect(engine.routing.chosenOutput, isNull);
+        expect(engine.counters.recoveries, 0);
+        expect(sounding(engine), {0, 1});
+      });
+
+      test('a device that goes gives way to the default one', () async {
+        final engine = engineOn(
+          outputDeviceId: usb,
+          outputMap: const AudChannelMap([
+            AudChannelRoute(bus: 0, busChannel: 0, deviceChannel: 0),
+            AudChannelRoute(bus: 0, busChannel: 1, deviceChannel: 5),
+          ]),
+          inputBuses: const [1],
+        );
+        tone(engine);
+        engine.start();
+        expect(engine.routing.output!.id, usb);
+        expect(engine.routing.missingOutputs, isEmpty);
+        expect(sounding(engine), {0, 5});
+
+        final told = engine.routingChanges
+            .firstWhere((r) => r.outputFellBack)
+            .timeout(timeout);
+        engine.session.inject(AudIoFault.hotPlug);
+        final fallen = await told;
+        expect(fallen.chosenOutput, usb);
+        expect(fallen.output!.id, 'null:out');
+        expect(fallen.missingOutputs, const [
+          AudChannelRoute(bus: 0, busChannel: 1, deviceChannel: 5),
+        ]);
+        await reach(engine, AudEngineState.running);
+        await _waitFor(() => engine.stream.state == AudIoState.running);
+        expect(sounding(engine), {0});
+
+        // Back, it is not taken by itself, by no stream that follows either.
+        final back = engine.deviceChanges.first.timeout(timeout);
+        engine.session.inject(AudIoFault.hotPlug, 8);
+        await back;
+        await during(engine, engine.openInput());
+        expect(engine.format.outputDeviceId, 'null:out');
+        expect(engine.routing.outputFellBack, isTrue);
+        await during(engine, engine.closeInput());
+        expect(engine.format.outputDeviceId, 'null:out');
+
+        final id = engine.devices.last.id;
+        await during(engine, engine.chooseOutput(id));
+        expect(engine.format.outputDeviceId, id);
+        expect(engine.routing.outputFellBack, isFalse);
+      });
+
+      test('only the direction whose device goes falls back', () async {
+        final engine = engineOn(inputBuses: const [1], inputDeviceId: usb);
+        engine.start();
+        expect(engine.routing.input, isNull);
+        await during(engine, engine.openInput());
+        expect(engine.routing.input!.id, usb);
+        final told = engine.routingChanges
+            .firstWhere((r) => r.inputFellBack)
+            .timeout(timeout);
+        engine.session.inject(AudIoFault.hotPlug);
+        final fallen = await told;
+        expect(fallen.input!.id, 'null:in');
+        expect(fallen.output!.id, 'null:out');
+        expect(fallen.outputFellBack, isFalse);
+        expect(fallen.chosenInput, usb);
+      });
+
+      test('an output that is not there at the start gives way', () {
+        final engine = engineOn(channels: 0, outputDeviceId: 'yesterday');
+        expect(engine.routing.chosenOutput, 'yesterday');
+        expect(engine.routing.outputFellBack, isTrue);
+        expect(engine.routing.output!.id, 'null:out');
+      });
+
+      test('an input that is not there does not open', () async {
+        final engine = engineOn(
+          inputBuses: const [1],
+          inputDeviceId: 'yesterday',
+        );
+        tone(engine);
+        engine.start();
+        await expectLater(during(engine, engine.openInput()), noDevice());
+        expect(engine.isInputOpen, isFalse);
+        expect(engine.state, AudEngineState.running);
+        expect(sounding(engine), {0, 1});
+      });
+
+      test('openInput(deviceId) and chooseInput(id) pick the input', () async {
+        final engine = engineOn(inputBuses: const [1]);
+        engine.start();
+        await during(engine, engine.openInput(deviceId: usb));
+        expect(engine.format.inputDeviceId, usb);
+        expect(engine.routing.input!.id, usb);
+        await during(engine, engine.chooseInput(null));
+        expect(engine.format.inputDeviceId, 'null:in');
+        await during(engine, engine.closeInput());
+        // Closed, the choice waits.
+        await engine.chooseInput(usb);
+        expect(engine.routing.chosenInput, usb);
+        expect(engine.routing.input, isNull);
+        await during(engine, engine.openInput());
+        expect(engine.format.inputDeviceId, usb);
+      });
+
+      test('a failing open of the input keeps the last choice', () async {
+        final engine = engineOn(inputBuses: const [1]);
+        engine.start();
+        engine.session.inject(AudIoFault.failOpen, 1);
+        await expectLater(
+          during(engine, engine.openInput(deviceId: usb)),
+          throwsA(isA<AudIoException>()),
+        );
+        expect(engine.routing.chosenInput, isNull);
+        final opening = engine.openInput(deviceId: usb);
+        await expectLater(engine.openInput(deviceId: usb), throwsStateError);
+        await during(engine, opening);
+        expect(engine.routing.chosenInput, usb);
+      });
+
+      test('two buses hear the inputs 1 and 5 in the same frame', () async {
+        final engine = engineOn(
+          inputBuses: const [1, 1],
+          inputDeviceId: usb,
+          inputMap: const AudChannelMap([
+            AudChannelRoute(bus: 0, busChannel: 0, deviceChannel: 0),
+            AudChannelRoute(bus: 1, busChannel: 0, deviceChannel: 4),
+          ]),
+        );
+        final taps = [
+          for (var bus = 0; bus < 2; bus++)
+            engine.graph.createNode(
+              'aud.graph.tap',
+              inputChannels: const [1],
+              outputChannels: const [1],
+            ),
+        ];
+        engine.graph.transaction(
+          (tx) => tx
+            ..connect(engine.graph.io, taps[0])
+            ..connect(engine.graph.io, taps[1], fromBus: 1),
+        );
+        engine.start();
+        await during(engine, engine.openInput());
+        // Every channel counts the frames, in a range of its own.
+        double signal(int channel, int frame) =>
+            (channel * 1000 + frame % 1000) / 8192;
+        for (var block = 0; block < 10; block++) {
+          final input = Float32List(256 * 8);
+          for (var f = 0; f < 256; f++) {
+            for (var c = 0; c < 8; c++) {
+              input[f * 8 + c] = signal(c, block * 256 + f);
+            }
+          }
+          engine.stream.debugProcess(
+            frames: 256,
+            hostTimeNs: AudClock.nowNs(),
+            input: input,
+          );
+        }
+        final first = engine.graph.readTap(taps[0], frames: 512);
+        final second = engine.graph.readTap(taps[1], frames: 512);
+        expect(first, [for (var f = 2048; f < 2560; f++) signal(0, f)]);
+        expect(second, [for (var f = 2048; f < 2560; f++) signal(4, f)]);
+      });
+
+      test('setOutputMap(map) moves the buses of the graph', () async {
+        final engine = engineOn(outputBuses: const [2, 2], outputDeviceId: usb);
+        tone(engine);
+        tone(engine, bus: 1, hz: 660);
+        engine.start();
+        expect(engine.graph.outputChannels, [2, 2]);
+        // Stacked at the start.
+        expect(sounding(engine), {0, 1});
+        final stacked = AudChannelMap.stacked(const [2, 2]);
+        engine.setOutputMap(stacked.withBus(1, channels: 2, first: 2));
+        expect(sounding(engine), {0, 1, 2, 3});
+        engine.setOutputMap(stacked.withBus(1, channels: 2, first: 7));
+        expect(engine.routing.missingOutputs, const [
+          AudChannelRoute(bus: 1, busChannel: 1, deviceChannel: 8),
+        ]);
+        expect(sounding(engine), {0, 1, 7});
+        // It holds for the streams that follow.
+        await during(engine, engine.chooseOutput(null));
+        expect(engine.routing.missingOutputs, hasLength(2));
+        await during(engine, engine.chooseOutput(usb));
+        expect(sounding(engine), {0, 1, 7});
+      });
+
+      test('setInputMap(map) holds while the input is closed, too', () async {
+        final engine = engineOn(inputBuses: const [1], inputDeviceId: usb);
+        AudChannelMap input(int channel) =>
+            AudChannelMap.consecutive(const [1])
+                .withBus(0, channels: 1, first: channel);
+        engine
+          ..start()
+          ..setInputMap(input(9));
+        expect(engine.routing.missingInputs, isEmpty);
+        await during(engine, engine.openInput());
+        expect(engine.routing.missingInputs.single.deviceChannel, 9);
+        engine.setInputMap(input(7));
+        expect(engine.routing.missingInputs, isEmpty);
+      });
+
+      test('refuses a map the engine cannot have', () {
+        final engine = engineOn(inputBuses: const [1]);
+        final wide = AudChannelMap.consecutive(const [2, 2]);
+        expect(() => engine.setOutputMap(wide), throwsArgumentError);
+        expect(() => engine.setInputMap(wide), throwsArgumentError);
+        expect(() => engineOn(outputMap: wide), throwsArgumentError);
+        final plain = open(inputChannels: 1);
+        expect(() => plain.setOutputMap(wide), throwsStateError);
+        expect(() => plain.setInputMap(wide), throwsStateError);
+      });
+
+      test('a choice while created, prepared and stopped', () async {
+        final engine = engineOn();
+        tone(engine);
+        await engine.chooseOutput(usb);
+        expect(engine.state, AudEngineState.created);
+        expect(engine.format.outputDeviceId, usb);
+        engine.prepare();
+        await engine.chooseOutput(null);
+        expect(engine.state, AudEngineState.prepared);
+        expect(engine.format.outputDeviceId, 'null:out');
+        engine.start();
+        expect(sounding(engine), {0, 1});
+        engine.stop();
+        await engine.chooseOutput(usb);
+        expect(engine.state, AudEngineState.stopped);
+        engine.start();
+        expect(engine.format.deviceOutputChannels, 8);
+        expect(sounding(engine), {0, 1});
+      });
+
+      test('a choice prepares the graph for another rate', () async {
+        final engine = engineOn();
+        tone(engine);
+        engine.start();
+        final suspended = reach(engine, AudEngineState.suspended);
+        final choice = engine.chooseOutput(usb);
+        // While the stream opens the device, the rate becomes another.
+        unawaited(
+          suspended.then(
+            (_) => engine.session.inject(AudIoFault.sampleRate, 44100),
+          ),
+        );
+        await during(engine, choice);
+        await _waitFor(() => engine.graph.sampleRate == 44100);
+        await reach(engine, AudEngineState.running);
+      });
+
+      test('one change at a time, none while suspended', () async {
+        final engine = engineOn(inputBuses: const [1]);
+        engine.start();
+        final choice = engine.chooseOutput(usb);
+        await expectLater(engine.chooseOutput(null), throwsStateError);
+        await expectLater(engine.openInput(), throwsStateError);
+        await during(engine, choice);
+        engine.session.interrupt();
+        await reach(engine, AudEngineState.suspended);
+        await expectLater(engine.chooseOutput(null), throwsStateError);
+      });
+
+      test('a device that does not open: back on the last one', () async {
+        final engine = engineOn(
+          recoveryTimeout: const Duration(milliseconds: 100),
+        );
+        tone(engine);
+        engine.start();
+        _playOn(engine, 480);
+        final choice = engine.chooseOutput(usb);
+        // Every attempt of the recovery fails, then the last device opens.
+        final failed = engine.notifications
+            .firstWhere((n) => n.type == AudIoNotificationType.failed)
+            .timeout(timeout);
+        engine.session.inject(AudIoFault.failOpen, 1000);
+        unawaited(
+          failed.then((_) => engine.session.inject(AudIoFault.failOpen)),
+        );
+        await expectLater(
+          during(engine, choice),
+          throwsA(
+            isA<AudIoException>().having(
+              (e) => e.message,
+              'message',
+              'The device does not open',
+            ),
+          ),
+        );
+        expect(engine.state, AudEngineState.running);
+        expect(engine.routing.chosenOutput, isNull);
+        expect(engine.format.outputDeviceId, 'null:out');
+        expect(sounding(engine), {0, 1});
+      });
+
+      test('an interruption meanwhile: the choice holds afterwards', () async {
+        final engine = engineOn();
+        tone(engine);
+        engine.start();
+        _playOn(engine, 480);
+        final suspended = reach(engine, AudEngineState.suspended);
+        final choice = engine.chooseOutput(usb);
+        unawaited(suspended.then((_) => engine.session.interrupt()));
+        await during(engine, choice);
+        engine.session.resume();
+        await reach(engine, AudEngineState.running);
+        await _waitFor(() => engine.stream.state == AudIoState.running);
+        expect(engine.format.outputDeviceId, usb);
+        expect(sounding(engine), {0, 1});
+      });
+
+      test('disposed while it chooses', () async {
+        final engine = engineOn();
+        engine.start();
+        final suspended = reach(engine, AudEngineState.suspended);
+        final choice = expectLater(engine.chooseOutput(usb), throwsStateError);
+        await suspended;
+        engine.dispose();
+        await choice;
+      });
+
+      test('on a device with a clock of its own', () async {
+        final engine = engineOn(manualClock: false, inputBuses: const [1]);
+        tone(engine);
+        engine.start();
+        await engine.openInput(deviceId: usb);
+        await engine.chooseOutput(usb);
+        expect(engine.format.outputDeviceId, usb);
+        expect(engine.format.inputDeviceId, usb);
+        expect(engine.roundTripFrames, greaterThan(0));
+        await engine.chooseOutput(null);
+        expect(engine.state, AudEngineState.running);
+        expect(engine.counters.renderErrors, 0);
+      });
+
+      test('where the system chooses the output it says so', () async {
+        final engine = engineOn(
+          platform: _Plugged(8, chooses: false),
+          outputDeviceId: usb,
+        );
+        expect(engine.choosesOutput, isFalse);
+        // What the configuration names is not asked for.
+        expect(engine.routing.chosenOutput, isNull);
+        expect(engine.format.outputDeviceId, 'null:out');
+        await expectLater(engine.chooseOutput(usb), throwsUnsupportedError);
+        await engine.chooseOutput(null);
+      });
+
+      test('report() names the devices', () {
+        final engine = engineOn(outputDeviceId: usb);
+        expect(
+          engine.report(),
+          allOf(
+            contains('devices: AudRouting(output: Null interface; '),
+            contains('2 out of 8'),
+          ),
+        );
+      });
+    });
+
     group('tells its extensions (ticket 26)', () {
       test('started, stopping and disposing, newest first at the end', () {
         final engine = open();
@@ -1089,6 +1639,23 @@ class _NegativeBudget extends AudEngineConfig {
   int? get cacheBudget => -1;
 }
 
+// Plugs an interface of [channels] channels in before the engine opens its
+// stream.
+class _Plugged extends AudIoPlatform {
+  _Plugged(this.channels, {this.chooses}) : super.native();
+
+  final int channels;
+  final bool? chooses;
+
+  @override
+  bool? choosesOutput() => chooses;
+
+  @override
+  void attach(AudIoSession session) {
+    if (channels > 0) session.inject(AudIoFault.hotPlug, channels);
+  }
+}
+
 // Keeps the session the engine opens.
 class _Platform extends AudIoPlatform {
   _Platform() : super.native();
@@ -1097,6 +1664,13 @@ class _Platform extends AudIoPlatform {
 
   @override
   void attach(AudIoSession session) => this.session = session;
+}
+
+/// Plays [frames] whatever the channels of the device are.
+void _playOn(AudEngineFfi engine, int frames) {
+  for (var done = 0; done < frames; done += 480) {
+    engine.stream.debugProcess(frames: 480, hostTimeNs: AudClock.nowNs());
+  }
 }
 
 Future<void> _waitFor(bool Function() condition) async {
