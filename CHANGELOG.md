@@ -5,11 +5,9 @@
 ### Changed
 
 - Open and close an input beside the running output
+- Show nodes the change of the stream as a gap
 
-openInput() and closeInput() change the stream behind a fade; graph, clock and transport go on
-roundTripFrames tells how long a played sound takes back to the input
-notifications goes on across the change of the stream
-inputChannels and measurement in AudEngineConfig
+The clock leaps one frame when an input opens or closes, so that a node that records notices
 
 ## 1.0.1 - 2026-12-25
 

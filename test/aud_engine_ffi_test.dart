@@ -668,7 +668,8 @@ void main() {
           final at = engine.graph.samplePosition;
           expect(at, greaterThan(position));
           play(engine, 480);
-          expect(engine.graph.samplePosition, at + 480);
+          // The change is a gap of a frame, which a node can see.
+          expect(engine.graph.samplePosition, at + 1 + 480);
         }
         // Two changes play some milliseconds, not a second time the second.
         final now = engine.graph.transportState.beat;

@@ -527,9 +527,14 @@ class AudEngineFfi implements AudEngine {
     }
   }
 
-  /// Opens a stream that goes on with the clock of the graph.
+  /// Opens a stream that goes on with the clock of the graph. No device ran
+  /// in between, so its position moves by a frame, as after a recovery: a
+  /// node that needs an unbroken signal sees the gap.
   AudIoStreamFfi _open({required bool input}) => session.open(
-    config.streamConfigFor(input: input, startPosition: graph.samplePosition),
+    config.streamConfigFor(
+      input: input,
+      startPosition: graph.samplePosition == 0 ? 0 : graph.samplePosition + 1,
+    ),
     render: renderFunction,
     user: graph.pointer.cast(),
   );
