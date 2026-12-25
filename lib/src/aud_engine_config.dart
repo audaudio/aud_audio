@@ -8,13 +8,16 @@ import 'package:aud_audio_graph/aud_audio_graph.dart';
 import 'package:aud_audio_io/aud_audio_io.dart';
 
 // #############################################################################
-/// What an `AudEngine` opens: the session, the output stream and the
-/// graph.
+/// What an `AudEngine` opens: the session, the output stream, the input it
+/// can open beside it and the graph.
 class AudEngineConfig {
   /// Creates a configuration.
   ///
   /// - [backend] the platform's devices or the null device
   /// - [outputChannels] the channels of the output and of the graph
+  /// - [inputChannels] the channels of the input `AudEngine.openInput` opens
+  ///   and of the input bus of the graph; 0: neither
+  /// - [measurement] iOS: an open input is not processed
   /// - [sampleRate] the requested rate; 0 follows the device
   /// - [bufferFrames] the requested device buffer; 0 lets the platform choose
   /// - [maxFrames] the largest block the graph renders
@@ -30,6 +33,8 @@ class AudEngineConfig {
   const AudEngineConfig({
     this.backend = AudIoBackend.platform,
     this.outputChannels = 2,
+    this.inputChannels = 0,
+    this.measurement = false,
     this.sampleRate = 0,
     this.bufferFrames = 0,
     this.maxFrames = 1024,
@@ -40,6 +45,7 @@ class AudEngineConfig {
     this.graphOptions = const AudGraphOptions(),
     this.cacheBudget,
   }) : assert(outputChannels > 0, 'the graph needs output channels'),
+       assert(inputChannels >= 0, 'a number of channels, or 0 for no input'),
        assert(
          cacheBudget == null || cacheBudget >= 0,
          'the budget is a number of bytes',
@@ -51,6 +57,16 @@ class AudEngineConfig {
 
   /// The channels of the output and of the graph; at least 1.
   final int outputChannels;
+
+  /// The channels of the input that `AudEngine.openInput` opens, and of the
+  /// one input bus the graph then has from the start; it reads silence while
+  /// the input is closed. 0: the graph has no input bus.
+  final int inputChannels;
+
+  /// iOS: the system does not process an open input - no gain control, no
+  /// noise reduction. While no input is open the output sounds as without
+  /// it.
+  final bool measurement;
 
   /// The requested sample rate; 0 follows the device.
   final double sampleRate;
@@ -85,11 +101,21 @@ class AudEngineConfig {
 
   /// The stream configuration: an output that holds the render function
   /// after a change of the format until the engine acknowledges it.
-  AudIoStreamConfig get streamConfig => AudIoStreamConfig(
+  AudIoStreamConfig get streamConfig => streamConfigFor();
+
+  /// [streamConfig], or with [input] the input beside the output, on one
+  /// clock; its first block is at [startPosition].
+  AudIoStreamConfig streamConfigFor({
+    bool input = false,
+    int startPosition = 0,
+  }) => AudIoStreamConfig(
+    direction: input ? AudIoDirection.duplex : AudIoDirection.output,
     outputChannels: outputChannels,
+    inputChannels: input ? inputChannels : 0,
     sampleRate: sampleRate,
     bufferFrames: bufferFrames,
     maxFrames: maxFrames,
     performanceMode: performanceMode,
+    startPosition: startPosition,
   );
 }

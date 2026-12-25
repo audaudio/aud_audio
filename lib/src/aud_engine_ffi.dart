@@ -36,6 +36,7 @@ class AudEngineFfi implements AudEngine {
       backend: config.backend,
       manualClock: config.manualClock,
       recoveryTimeout: config.recoveryTimeout,
+      measurement: config.measurement,
       listen: config.listen,
       platform: platform,
     );
@@ -43,11 +44,12 @@ class AudEngineFfi implements AudEngine {
     try {
       created = AudGraphFfi(
         maxFrames: config.maxFrames,
+        inputChannels: [if (config.inputChannels > 0) config.inputChannels],
         outputChannels: [config.outputChannels],
         options: config.graphOptions,
         listen: config.listen,
       );
-      stream = session.open(
+      _stream = session.open(
         config.streamConfig,
         render: renderFunction,
         user: created.pointer.cast(),
@@ -62,7 +64,7 @@ class AudEngineFfi implements AudEngine {
       rethrow;
     }
     graph = created;
-    _subscription = stream.notifications.listen(_onNotification);
+    _subscription = session.notifications.listen(_onSessionNotification);
     _graphSubscription = created.notifications.listen(_onGraphNotification);
   }
 
@@ -80,7 +82,10 @@ class AudEngineFfi implements AudEngine {
   late final AudIoSessionFfi session;
 
   @override
-  late final AudIoStreamFfi stream;
+  AudIoStreamFfi get stream => _stream;
+
+  @override
+  Stream<AudIoNotification> get notifications => _notifications.stream;
 
   @override
   late final AudGraphFfi graph;
@@ -173,6 +178,40 @@ class AudEngineFfi implements AudEngine {
 
   // ...........................................................................
   @override
+  bool get isInputOpen => _inputOpen;
+
+  @override
+  int get roundTripFrames {
+    if (!_inputOpen || _stream.isClosed) return 0;
+    final time = _stream.counters.lastTime;
+    return time.outputLatencyFrames + time.inputLatencyFrames;
+  }
+
+  @override
+  Future<void> openInput() async {
+    _checkNotDisposed();
+    if (config.inputChannels == 0) {
+      throw StateError('The engine has no input: set inputChannels');
+    }
+    if (_inputOpen) throw StateError('The input is open');
+    if (session.permission != AudIoPermission.granted) {
+      throw const AudIoException(
+        AUD_IO_ERROR_PERMISSION,
+        'The input needs the permission; ask with session.requestPermission()',
+      );
+    }
+    await _changeStream(input: true);
+  }
+
+  @override
+  Future<void> closeInput() async {
+    _checkNotDisposed();
+    if (!_inputOpen && !_changing) return;
+    await _changeStream(input: false);
+  }
+
+  // ...........................................................................
+  @override
   void addExtension(AudEngineExtension extension) {
     _checkNotDisposed();
     if (_extensions.contains(extension)) {
@@ -193,6 +232,7 @@ class AudEngineFfi implements AudEngine {
       throw StateError('Cannot prepare the engine when it is ${_state.name}');
     }
     if (_registrations.isEmpty) _register();
+    if (_stream.isClosed) _adopt(_open(input: false), input: false);
     final format = stream.format;
     graph.prepare(sampleRate: format.sampleRate, maxFrames: format.maxFrames);
     _acknowledge(format);
@@ -205,7 +245,11 @@ class AudEngineFfi implements AudEngine {
     if (_state == AudEngineState.running) return;
     if (_state == AudEngineState.suspended) {
       // A recovery that failed for good: the stream tries again.
-      if (stream.state == AudIoState.failed) {
+      if (_stream.isClosed) {
+        // No stream opened after the input changed.
+        _adopt(_open(input: false), input: false);
+        _resumeStream();
+      } else if (stream.state == AudIoState.failed) {
         stream.start();
         _reprepare(stream.format.generation);
       }
@@ -226,7 +270,7 @@ class AudEngineFfi implements AudEngine {
       return;
     }
     _tell((extension) => extension.engineStopping(this));
-    stream.stop();
+    if (!_stream.isClosed) stream.stop();
     graph.stop();
     _enter(AudEngineState.stopped);
   }
@@ -246,7 +290,7 @@ class AudEngineFfi implements AudEngine {
     } catch (e, s) {
       error = e;
       trace = s;
-      stream.stop();
+      if (!_stream.isClosed) stream.stop();
       graph.stop();
       _enter(AudEngineState.stopped);
     }
@@ -266,6 +310,7 @@ class AudEngineFfi implements AudEngine {
     session.dispose();
     _enter(AudEngineState.disposed);
     unawaited(_states.close());
+    unawaited(_notifications.close());
     if (error != null) Error.throwWithStackTrace(error, trace!);
   }
 
@@ -341,6 +386,11 @@ class AudEngineFfi implements AudEngine {
   late final StreamSubscription<AudIoNotification> _subscription;
   late final StreamSubscription<AudGraphNotification> _graphSubscription;
   final List<AudEngineExtension> _extensions = [];
+  final StreamController<AudIoNotification> _notifications =
+      StreamController<AudIoNotification>.broadcast();
+  late AudIoStreamFfi _stream;
+  bool _inputOpen = false;
+  bool _changing = false;
   AudEngineState _state = AudEngineState.created;
   AudIoRoute? _route;
   int _acknowledged = 1;
@@ -367,6 +417,158 @@ class AudEngineFfi implements AudEngine {
   }
 
   // ...........................................................................
+  // The input
+
+  /// How long the engine waits for the fade to leave the device; a device
+  /// that calls back takes a fraction of it.
+  static const Duration _fadeTimeout = Duration(milliseconds: 300);
+
+  /// How long the engine waits for the first block with an input. A device
+  /// that takes longer delivers later.
+  static const Duration _firstBlockTimeout = Duration(seconds: 1);
+
+  /// Puts a stream with or without the [input] in the place of the stream.
+  Future<void> _changeStream({required bool input}) async {
+    if (_changing) throw StateError('The input opens or closes already');
+    _checkChangeable();
+    _changing = true;
+    try {
+      if (_state != AudEngineState.running) {
+        _replaceStream(input: input);
+        return;
+      }
+      // An app that faded the graph out itself keeps it silent.
+      final audible = graph.outputAudible;
+      graph.fadeOutput(audible: false);
+      try {
+        await _faded();
+        _checkNotDisposed();
+        _checkChangeable();
+        _replaceStream(input: input);
+      } finally {
+        if (audible && !graph.isDisposed) graph.fadeOutput(audible: true);
+      }
+      if (input) await _delivers();
+    } finally {
+      _changing = false;
+    }
+  }
+
+  /// Throws while the stream is not the engine's to change: the system or a
+  /// recovery holds it. A stream whose recovery failed can be replaced, e.g.
+  /// one whose input was unplugged.
+  void _checkChangeable() {
+    if (_state == AudEngineState.suspended &&
+        !_stream.isClosed &&
+        _stream.state != AudIoState.failed) {
+      throw StateError('Cannot change the input while the engine is suspended');
+    }
+  }
+
+  /// Completes once the last frame of the fade has left the output.
+  Future<void> _faded() {
+    final options = config.graphOptions;
+    final fade = options.fadeFrames > 0
+        ? options.fadeFrames
+        : (graph.sampleRate * 0.005).round();
+    final end =
+        graph.samplePosition +
+        fade +
+        graph.maxFrames +
+        _stream.counters.lastTime.outputLatencyFrames;
+    return _until(
+      () => _state != AudEngineState.running || graph.samplePosition >= end,
+      _fadeTimeout,
+    );
+  }
+
+  /// Completes once the stream rendered a block, which carries its
+  /// latencies. With the manual clock the caller renders it.
+  Future<void> _delivers() async {
+    if (config.manualClock) return;
+    await _until(
+      () =>
+          _state != AudEngineState.running ||
+          _stream.isClosed ||
+          _stream.counters.renders > 0,
+      _firstBlockTimeout,
+    );
+  }
+
+  static Future<void> _until(bool Function() done, Duration timeout) async {
+    final watch = Stopwatch()..start();
+    while (!done() && watch.elapsed < timeout) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+  }
+
+  /// Closes the stream and opens the next. When that fails the output comes
+  /// back and the error is thrown.
+  void _replaceStream({required bool input}) {
+    final runs =
+        _state == AudEngineState.running || _state == AudEngineState.suspended;
+    _suspend();
+    _stream.close();
+    AudIoStreamFfi? next;
+    try {
+      next = _open(input: input);
+      _adopt(next, input: input);
+      if (runs) _resumeStream();
+    } catch (_) {
+      next?.close();
+      _inputOpen = false;
+      if (input) {
+        _adopt(_open(input: false), input: false);
+        if (runs) _resumeStream();
+      }
+      rethrow;
+    } finally {
+      _timingChanged();
+    }
+  }
+
+  /// Opens a stream that goes on with the clock of the graph.
+  AudIoStreamFfi _open({required bool input}) => session.open(
+    config.streamConfigFor(input: input, startPosition: graph.samplePosition),
+    render: renderFunction,
+    user: graph.pointer.cast(),
+  );
+
+  /// Takes [stream] and prepares the graph if its format is another. An
+  /// engine that is stopped or not yet prepared does so at its next start.
+  void _adopt(AudIoStreamFfi stream, {required bool input}) {
+    _stream = stream;
+    _inputOpen = input;
+    _route = null;
+    final format = stream.format;
+    _acknowledged = format.generation;
+    if (_state == AudEngineState.created || _state == AudEngineState.stopped) {
+      return;
+    }
+    if (format.sampleRate != graph.sampleRate ||
+        format.maxFrames != graph.maxFrames) {
+      graph.prepare(sampleRate: format.sampleRate, maxFrames: format.maxFrames);
+    }
+  }
+
+  /// Starts the stream and renders on.
+  void _resumeStream() {
+    _stream.start();
+    graph.resume();
+    _enter(AudEngineState.running);
+  }
+
+  // ...........................................................................
+  /// Acts on what concerns the stream that renders the graph and hands it
+  /// on; what a stream left behind that is gone concerns nobody.
+  void _onSessionNotification(AudIoNotification notification) {
+    if (notification.streamId != 0 && notification.streamId != _stream.id) {
+      return;
+    }
+    if (notification.streamId != 0) _onNotification(notification);
+    if (!_notifications.isClosed) _notifications.add(notification);
+  }
+
   void _onNotification(AudIoNotification notification) {
     if (notification.type == AudIoNotificationType.routeChanged ||
         notification.type == AudIoNotificationType.devicesChanged ||
