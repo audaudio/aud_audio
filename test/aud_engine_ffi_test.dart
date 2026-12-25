@@ -1115,6 +1115,8 @@ void main() {
         final told = engine.routingChanges
             .firstWhere((r) => r.outputFellBack)
             .timeout(timeout);
+        // The list of devices may tell of it before the stream does.
+        final recovered = next(engine, AudIoNotificationType.recovered);
         engine.session.inject(AudIoFault.hotPlug);
         final fallen = await told;
         expect(fallen.chosenOutput, usb);
@@ -1122,8 +1124,8 @@ void main() {
         expect(fallen.missingOutputs, const [
           AudChannelRoute(bus: 0, busChannel: 1, deviceChannel: 5),
         ]);
+        await recovered;
         await reach(engine, AudEngineState.running);
-        await _waitFor(() => engine.stream.state == AudIoState.running);
         expect(sounding(engine), {0});
 
         // Back, it is not taken by itself, by no stream that follows either.

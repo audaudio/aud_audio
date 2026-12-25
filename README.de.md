@@ -119,6 +119,37 @@ Knoten, Parameter, Transport und Sample-Uhr laufen weiter. `measurement` in der
 Konfiguration bittet iOS um einen Eingang ohne seine Bearbeitung. Die App
 braucht die Berechtigungen, die `aud_audio_io` nennt.
 
+Die App wählt die Geräte, während die Engine spielt, und führt mehrere Busse von
+`graph.io` zu den Kanälen des Geräts:
+
+```dart
+final engine = AudEngine(
+  config: const AudEngineConfig(outputBuses: [2, 2], inputBuses: [1, 1]),
+);
+engine.start();
+final interface = engine.devices.firstWhere((d) => d.maxInputChannels >= 5);
+if (engine.choosesOutput) await engine.chooseOutput(interface.id);
+await engine.openInput(deviceId: interface.id);
+// The inputs 1 and 5 on a bus each; bus 1 of the output on 3 and 4.
+engine.setInputMap(
+  AudChannelMap.consecutive(const [1, 1]).withBus(1, channels: 1, first: 4),
+);
+engine.setOutputMap(
+  AudChannelMap.stacked(const [2, 2]).withBus(1, channels: 2, first: 2),
+);
+engine.routingChanges.listen((routing) {
+  if (routing.outputFellBack) print('Now on ${routing.output?.name}');
+});
+```
+
+`routing` sagt, was gewählt ist, was benutzt wird und für welche Routen einer Map
+das Gerät keinen Kanal hat; diese bleiben still. Verschwindet ein Gerät,
+übernimmt das Standardgerät, bis die App neu wählt. Eine Map braucht
+`outputBuses` oder `inputBuses` in der Konfiguration; ohne sie hat die Engine wie
+bisher einen Bus je Richtung. Unter iOS wählt das System den Ausgang, und
+`chooseOutput` mit einer ID wirft. Die Plattformen und was getestet ist, stehen
+im README von [`aud_audio_io`](https://github.com/audaudio/aud_audio_io).
+
 Ein Governor hält ein Budget an Stimmen in dem, was das Gerät in seinem
 Block rendert (Ticket 29). Die App bindet das Budget eines DSP-Pakets - das
 Stimmenbudget der Sampler-Knoten von `aud_dsp_sampler` - an
@@ -204,6 +235,10 @@ flutter test integration_test/sampler_test.dart -d <device> \
   und der neue beginnt eine Sample-Position hinter der nächsten. Der Sprung um
   einen Frame sagt einem Knoten, der aufnimmt, dass das Signal abriss. Nach
   einem gescheiterten Wechsel kommt der alte Stream zurück.
+- `chooseOutput` und `chooseInput` behalten den Stream: Der Ausgang blendet aus,
+  der Stream öffnet auf dem anderen Gerät neu, der Graph wird bei einer anderen
+  Rate neu vorbereitet, und der Ausgang blendet ein. Öffnet ein Gerät nicht,
+  bleibt die Engine auf dem letzten.
 - Das Herunterfahren kehrt den Start um: Stream, Graph, Session. Vorher
   sagt die Engine es ihren Erweiterungen (`AudEngineExtension`, z. B. der
   MIDI-Brücke von
