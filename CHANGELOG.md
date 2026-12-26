@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.1 - 2026-12-26
+
+### Changed
+
+- Move a loop and send releases in the sampler example
+- Add two sliders for the loop of the region that sounds
+- Set the release of 2,000 regions ten times a second for a minute and show late callbacks and overruns
+- Require aud_dsp_sampler 1.1.0 for the example
+- Keep two runs of releases apart, describe the controls
+
 ## 1.2.0 - 2026-12-25
 
 ### Changed

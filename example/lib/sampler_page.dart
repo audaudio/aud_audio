@@ -21,7 +21,9 @@ import 'keyboard.dart';
 /// The sampler page: an instrument of generated samples on the SFZ sampler,
 /// played with a multi-touch keyboard, sustain and modulation, with the
 /// load, the numbers, a test of 64 voices and an auto-play with an animated
-/// UI for the runs of ten minutes.
+/// UI for the runs of ten minutes. Two sliders move the loop of the region that
+/// sounds, and a button sends a release to every region of a large instrument,
+/// ten times a second.
 class SamplerPage extends StatefulWidget {
   /// Creates the page on [engine], which knows the sampler; [instrument]
   /// completes with the samples on the device.
@@ -70,6 +72,24 @@ class SamplerPageState extends State<SamplerPage>
   /// Whether the auto-play runs.
   bool get autoPlaying => _autoPlay != null;
 
+  /// The region of the key that was played last, null before the first one.
+  int? region;
+
+  /// The first and the last frame of the loop of [region].
+  (int, int) get loop => _loops[region] ?? _wholeSample;
+
+  /// The regions sfizz reported last.
+  int regions = 0;
+
+  /// The messages the sampler did not take, since the page opened.
+  int refused = 0;
+
+  /// What [sendReleases] measured last, null before.
+  String? releaseReport;
+
+  /// Whether [sendReleases] runs; after [stopReleases] until it has ended.
+  bool get isSendingReleases => _isSendingReleases;
+
   @override
   void initState() {
     super.initState();
@@ -78,6 +98,7 @@ class SamplerPageState extends State<SamplerPage>
 
   @override
   void dispose() {
+    _releasesLeft = 0;
     _stopAutoPlayTimer();
     for (final note in sounding) {
       noteOff(note);
@@ -108,11 +129,47 @@ class SamplerPageState extends State<SamplerPage>
     graph.setString(sampler, AudSfzSampler.sfzVirtualPath, written.sfzPath);
     final id = graph.setString(sampler, AudSfzSampler.sfzText, sfz);
     instrumentIndex = index;
+    // The new instrument has the loops of its text.
+    region = null;
+    _loops.clear();
     load = graph.loadOf(id);
     setState(() {});
     final ended = await graph.loadEnded(id);
     if (mounted && load?.id == id) setState(() => load = ended);
     return ended;
+  }
+
+  /// Plays [note] with [velocity] from a key: its region is the one whose
+  /// loop the sliders move.
+  void playKey(int note, int velocity) {
+    noteOn(note, velocity);
+    final played = Instruments.regionOf(
+      instrumentIndex,
+      note: note,
+      velocity: velocity,
+    );
+    if (played != region) setState(() => region = played);
+  }
+
+  /// Moves the loop of [region] to the frames from [start] to [end], at least
+  /// [shortestLoop] frames; the notes that sound follow.
+  void setLoop({int? start, int? end}) {
+    final sampler = node;
+    final region = this.region;
+    if (sampler == null || region == null) return;
+    var (first, last) = loop;
+    // The end the finger does not move stays where it is.
+    if (start != null) first = min(start, last + 1 - shortestLoop);
+    if (end != null) last = max(end, first + shortestLoop - 1);
+    final graph = engine.graph;
+    if (!_loops.containsKey(region)) {
+      graph.sendMessage(
+        sampler,
+        AudSfzMessage.loopCrossfade(region, _loopCrossfade),
+      );
+    }
+    graph.sendMessage(sampler, AudSfzMessage.loopRange(region, first, last));
+    setState(() => _loops[region] = (first, last));
   }
 
   /// Plays [note] with [velocity], 1 to 127.
@@ -199,6 +256,65 @@ class SamplerPageState extends State<SamplerPage>
     releaseVoices();
   }
 
+  /// Plays the instrument with 2,000 regions and sends [count] messages, ten a
+  /// second, each of which sets the release of every region; [releaseReport]
+  /// then tells whether a render was late. Runs until [stopReleases] at most.
+  Future<void> sendReleases({int count = releaseCount}) async {
+    if (isSendingReleases) return;
+    setState(() {
+      _isSendingReleases = true;
+      _releasesLeft = count;
+      releaseReport = null;
+    });
+    if (instrumentIndex != Instruments.many) {
+      await _select(Instruments.many);
+    }
+    if (!mounted) return;
+    if (!isRunning(engine)) engine.start();
+    startAutoPlay();
+    // The load, the start and the first notes do not count.
+    await Future<void>.delayed(const Duration(seconds: 1));
+    if (!mounted) return;
+    final graph = engine.graph
+      ..sendMessage(node!, AudOscMessage('/num_regions'));
+    graph.resetStats();
+    final start = engine.numbers;
+    final refusedBefore = refused;
+    final watch = Stopwatch()..start();
+    var sent = 0;
+    while (mounted && _releasesLeft > 0) {
+      // Another value each time, so that every message changes the regions.
+      final seconds = 0.1 * (1 + sent % 5);
+      graph.sendMessage(
+        node!,
+        AudSfzMessage.allRegions('ampeg_release', seconds),
+      );
+      sent += 1;
+      setState(() => _releasesLeft -= 1);
+      await Future<void>.delayed(_releaseInterval * sent - watch.elapsed);
+    }
+    if (!mounted) return;
+    stopAutoPlay();
+    final end = engine.numbers;
+    final format = engine.format;
+    final frames = format.bufferFrames > 0
+        ? format.bufferFrames
+        : format.maxFrames;
+    setState(() {
+      _isSendingReleases = false;
+      releaseReport =
+          '$sent messages to $regions regions in ${watch.elapsed.inSeconds} s: '
+          '${end.lateCallbacks - start.lateCallbacks} late, '
+          '${end.xruns - start.xruns} xruns, '
+          '${refused - refusedBefore} refused; render max '
+          '${ms(end.renderTimeMaxNs)} ms, mean ${ms(end.renderTimeMeanNs)} ms '
+          'of ${ms(frames / format.sampleRate * 1e9)} ms';
+    });
+  }
+
+  /// Ends [sendReleases] before its time.
+  void stopReleases() => setState(() => _releasesLeft = 0);
+
   // ...........................................................................
   @override
   Widget build(BuildContext context) {
@@ -222,14 +338,16 @@ class SamplerPageState extends State<SamplerPage>
           height: _keyboardHeight,
           child: Keyboard(
             key: const Key('keyboard'),
-            onNoteOn: noteOn,
+            onNoteOn: playKey,
             onNoteOff: noteOff,
             sounding: sounding,
           ),
         ),
         _pedals(),
+        _loopSliders(),
         _volumeSlider(),
         _voiceButtons(),
+        _releases(),
         const Divider(),
         Text('Voices: $voices', key: const Key('voices')),
         EngineNumbers(
@@ -252,6 +370,12 @@ class SamplerPageState extends State<SamplerPage>
 
   /// The voices of the test of many voices: the polyphony of the sampler.
   static const int testVoices = 64;
+
+  /// The messages of [sendReleases]: a minute of them.
+  static const int releaseCount = 600;
+
+  /// The frames of the shortest loop of [setLoop]: a tenth of a second.
+  static const int shortestLoop = AudSfzTestInstrument.sampleRate ~/ 10;
 
   // ######################
   // Private
@@ -293,6 +417,16 @@ class SamplerPageState extends State<SamplerPage>
   // The frames over which the volume moves to a new value.
   static const int _rampFrames = 256;
 
+  // The loop of a region in the SFZ text.
+  static const (int, int) _wholeSample = (0, AudSfzTestInstrument.frames - 1);
+
+  // The crossfade of a loop that was moved, in seconds: its ends fit each
+  // other no more.
+  static const double _loopCrossfade = 0.02;
+
+  // The time from one message of [sendReleases] to the next.
+  static const Duration _releaseInterval = Duration(milliseconds: 100);
+
   // The height of the keyboard.
   static const double _keyboardHeight = 160;
 
@@ -310,6 +444,9 @@ class SamplerPageState extends State<SamplerPage>
   bool _sustain = false;
   double _modulation = 0;
   double _volume = 0;
+  int _releasesLeft = 0;
+  bool _isSendingReleases = false;
+  final Map<int?, (int, int)> _loops = {};
   String? _error;
 
   // Waits for the instrument, then creates the sampler, connects it to the
@@ -394,8 +531,13 @@ class SamplerPageState extends State<SamplerPage>
 
   void _onMessage(AudNodeMessage message) {
     if (message.node != node?.handle) return;
-    if (message.path == '/num_active_voices' && message.arguments.isNotEmpty) {
-      voices = message.arguments.first! as int;
+    switch ((message.path, message.arguments)) {
+      case ('/num_active_voices', [final int count]):
+        voices = count;
+      case ('/num_regions', [final int count]):
+        regions = count;
+      case (AudSfzMessage.error, _):
+        refused += 1;
     }
   }
 
@@ -417,7 +559,7 @@ class SamplerPageState extends State<SamplerPage>
         ButtonSegment(value: i, label: Text(Instruments.names[i])),
     ],
     selected: {instrumentIndex},
-    onSelectionChanged: node == null
+    onSelectionChanged: node == null || isSendingReleases
         ? null
         : (selection) => unawaited(_select(selection.first)),
   );
@@ -461,6 +603,73 @@ class SamplerPageState extends State<SamplerPage>
           onChanged: setModulation,
         ),
       ),
+    ],
+  );
+
+  // The loop of the region that was played last.
+  Widget _loopSliders() {
+    final region = this.region;
+    final (start, end) = loop;
+    int milliseconds(int frames) =>
+        frames * 1000 ~/ AudSfzTestInstrument.sampleRate;
+    Widget slider(String key, int frame, ValueChanged<int> onChanged) => Slider(
+      key: Key(key),
+      value: frame.toDouble(),
+      max: AudSfzTestInstrument.frames - 1,
+      onChanged: region == null ? null : (value) => onChanged(value.round()),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          region == null
+              ? 'Loop: play a key to move the loop of its region'
+              : 'Loop of region ${region + 1}: ${milliseconds(start)} to '
+                    '${milliseconds(end + 1)} ms',
+          key: const Key('loop'),
+        ),
+        Row(
+          children: [
+            const Text('Start'),
+            Expanded(
+              child: slider('loop-start', start, (v) => setLoop(start: v)),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            const Text('End'),
+            Expanded(child: slider('loop-end', end, (v) => setLoop(end: v))),
+          ],
+        ),
+        const Text(
+          'Moved to the right, the end stays ahead of the voice. Moved far to '
+          'the left, it takes the voice back at once, without a crossfade.',
+        ),
+      ],
+    );
+  }
+
+  // The messages to every region of the large instrument.
+  Widget _releases() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const SizedBox(height: 8),
+      OutlinedButton(
+        key: const Key('releases'),
+        onPressed: node == null
+            ? null
+            : isSendingReleases
+            ? stopReleases
+            : () => unawaited(sendReleases()),
+        child: Text(
+          isSendingReleases
+              ? 'Stop, $_releasesLeft messages left'
+              : 'Release to 2,000 regions, for a minute',
+        ),
+      ),
+      if (releaseReport case final report?)
+        Text(report, key: const Key('release-report')),
     ],
   );
 
