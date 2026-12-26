@@ -30,10 +30,10 @@ flutter test integration_test/sampler_controls_test.dart -d <device>
 ```
 
 `sampler_controls_test.dart` moves a loop and sends the releases on the null
-device, which plays nothing. `engine_test.dart` plays the oscillator for `AUD_MEASURE_SECONDS` and
-prints the report. `sampler_test.dart` measures the M1 budgets of ticket
-17: the load, 64 voices offline and live, command to sound, and the xruns
-of the auto-play. `AUD_WARMUP_SECONDS` (default 0) lets the auto-play warm
-the device up before the measured `AUD_MEASURE_SECONDS`; only the measured
-part counts. `AUD_ASSERT_BUDGETS=true` turns the budgets into
+device, which plays nothing. `engine_test.dart` plays the oscillator for
+`AUD_MEASURE_SECONDS` and prints the report. `sampler_test.dart` measures the M1
+budgets of ticket 17: the load, 64 voices offline and live, command to sound,
+and the xruns of the auto-play. `AUD_WARMUP_SECONDS` (default 0) lets the
+auto-play warm the device up before the measured `AUD_MEASURE_SECONDS`; only the
+measured part counts. `AUD_ASSERT_BUDGETS=true` turns the budgets into
 expectations.

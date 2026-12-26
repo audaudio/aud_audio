@@ -87,8 +87,8 @@ class SamplerPageState extends State<SamplerPage>
   /// What [sendReleases] measured last, null before.
   String? releaseReport;
 
-  /// Whether [sendReleases] runs.
-  bool get isSendingReleases => _releasesLeft > 0;
+  /// Whether [sendReleases] runs; after [stopReleases] until it has ended.
+  bool get isSendingReleases => _isSendingReleases;
 
   @override
   void initState() {
@@ -262,6 +262,7 @@ class SamplerPageState extends State<SamplerPage>
   Future<void> sendReleases({int count = releaseCount}) async {
     if (isSendingReleases) return;
     setState(() {
+      _isSendingReleases = true;
       _releasesLeft = count;
       releaseReport = null;
     });
@@ -281,7 +282,7 @@ class SamplerPageState extends State<SamplerPage>
     final refusedBefore = refused;
     final watch = Stopwatch()..start();
     var sent = 0;
-    while (mounted && isSendingReleases) {
+    while (mounted && _releasesLeft > 0) {
       // Another value each time, so that every message changes the regions.
       final seconds = 0.1 * (1 + sent % 5);
       graph.sendMessage(
@@ -300,6 +301,7 @@ class SamplerPageState extends State<SamplerPage>
         ? format.bufferFrames
         : format.maxFrames;
     setState(() {
+      _isSendingReleases = false;
       releaseReport =
           '$sent messages to $regions regions in ${watch.elapsed.inSeconds} s: '
           '${end.lateCallbacks - start.lateCallbacks} late, '
@@ -443,6 +445,7 @@ class SamplerPageState extends State<SamplerPage>
   double _modulation = 0;
   double _volume = 0;
   int _releasesLeft = 0;
+  bool _isSendingReleases = false;
   final Map<int?, (int, int)> _loops = {};
   String? _error;
 

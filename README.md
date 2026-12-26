@@ -167,19 +167,18 @@ period; `AudLoadBudget.usage` returns an `AudLoadBudgetUsage`;
 `AudDeviceClass.key` names the device for a learned budget, and
 `AudDeviceClass.fromProbe` reads an `AudDeviceProbe` (tests).
 
-`example/` has two pages on one engine: oscillator -> filter -> output
-with frequency and cutoff; and the SFZ sampler of `aud_dsp_sampler` with
-instruments generated on the device, a multi-touch keyboard, sustain,
-modulation, the load, a test of 64 voices and an auto-play with an animated
-UI. Two sliders move the loop of the region that sounds, and a button sends
-the release to 2,000 regions, ten times a second for a minute, and tells
-whether a render was late. Both with the numbers and a copyable report. The example is a member
-of the pub workspace of this repo. The MIDI keyboard that plays the sampler
-lives in the example of
+`example/` has two pages on one engine: oscillator -> filter -> output with
+frequency and cutoff; and the SFZ sampler of `aud_dsp_sampler` with instruments
+generated on the device, a multi-touch keyboard, sustain, modulation, the load,
+a test of 64 voices and an auto-play with an animated UI. Two sliders move the
+loop of the region that sounds, and a button sends the release to 2,000 regions,
+ten times a second for a minute, and tells whether a render was late. Both with
+the numbers and a copyable report. The example is a member of the pub workspace
+of this repo. The MIDI keyboard that plays the sampler lives in the example of
 [`aud_audio_with_midi`](https://github.com/audaudio/aud_audio_with_midi).
-`sampler_test.dart` measures the M1 budgets of ticket 17;
-`AUD_WARMUP_SECONDS` lets the auto-play warm the device up first, and only
-the xruns of the following `AUD_MEASURE_SECONDS` count:
+`sampler_test.dart` measures the M1 budgets of ticket 17; `AUD_WARMUP_SECONDS`
+lets the auto-play warm the device up first, and only the xruns of the following
+`AUD_MEASURE_SECONDS` count:
 
 ```bash
 cd example

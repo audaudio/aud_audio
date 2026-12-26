@@ -144,6 +144,19 @@ void main() {
       );
     }
     debugPrint(page.releaseReport);
+
+    // Stopped before its first message, and no second run beside the first.
+    await tester.runAsync(() async {
+      final run = page.sendReleases(count: 20);
+      page.stopReleases();
+      expect(page.isSendingReleases, isTrue);
+      await page.sendReleases(count: 20);
+      expect(page.releaseReport, isNull);
+      await run;
+    });
+    await tester.pump();
+    expect(page.releaseReport, startsWith('0 messages '));
+    expect(page.isSendingReleases, isFalse);
     expect(page.engine.counters.renderErrors, 0);
     page.engine.stop();
   });

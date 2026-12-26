@@ -172,20 +172,19 @@ governor.states.listen((state) => print(state.budget));
 `AudDeviceClass.key` benennt das Gerät für ein gelerntes Budget, und
 `AudDeviceClass.fromProbe` liest eine `AudDeviceProbe` (Tests).
 
-`example/` hat zwei Seiten auf einer Engine: Oszillator -> Filter ->
-Ausgang mit Frequenz und Cutoff; und den SFZ-Sampler von
-`aud_dsp_sampler` mit Instrumenten, die auf dem Gerät erzeugt werden,
-einer Multi-Touch-Tastatur, Sustain, Modulation, dem Ladevorgang, einem
-Test mit 64 Stimmen und einem Auto-Play mit animierter UI. Zwei Regler
-verschieben den Loop der Region, die klingt, und ein Knopf schickt das Release
-eine Minute lang zehnmal je Sekunde an 2.000 Regionen und sagt, ob ein Render zu
-spät kam. Beide mit den Zahlen und einem kopierbaren Bericht. Das Beispiel ist Mitglied des
-Pub-Workspace dieses Repos. Das MIDI-Keyboard, das den Sampler spielt,
-liegt im Beispiel von
+`example/` hat zwei Seiten auf einer Engine: Oszillator -> Filter -> Ausgang mit
+Frequenz und Cutoff; und den SFZ-Sampler von `aud_dsp_sampler` mit Instrumenten,
+die auf dem Gerät erzeugt werden, einer Multi-Touch-Tastatur, Sustain,
+Modulation, dem Ladevorgang, einem Test mit 64 Stimmen und einem Auto-Play mit
+animierter UI. Zwei Regler verschieben den Loop der Region, die klingt, und ein
+Knopf schickt das Release eine Minute lang zehnmal je Sekunde an 2.000 Regionen
+und sagt, ob ein Render zu spät kam. Beide mit den Zahlen und einem kopierbaren
+Bericht. Das Beispiel ist Mitglied des Pub-Workspace dieses Repos. Das
+MIDI-Keyboard, das den Sampler spielt, liegt im Beispiel von
 [`aud_audio_with_midi`](https://github.com/audaudio/aud_audio_with_midi).
-`sampler_test.dart` misst die M1-Budgets von Ticket 17;
-`AUD_WARMUP_SECONDS` lässt das Auto-Play das Gerät zuerst aufwärmen, und
-nur die Xruns der folgenden `AUD_MEASURE_SECONDS` zählen:
+`sampler_test.dart` misst die M1-Budgets von Ticket 17; `AUD_WARMUP_SECONDS`
+lässt das Auto-Play das Gerät zuerst aufwärmen, und nur die Xruns der folgenden
+`AUD_MEASURE_SECONDS` zählen:
 
 ```bash
 cd example
