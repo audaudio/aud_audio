@@ -176,8 +176,10 @@ governor.states.listen((state) => print(state.budget));
 Ausgang mit Frequenz und Cutoff; und den SFZ-Sampler von
 `aud_dsp_sampler` mit Instrumenten, die auf dem Gerät erzeugt werden,
 einer Multi-Touch-Tastatur, Sustain, Modulation, dem Ladevorgang, einem
-Test mit 64 Stimmen und einem Auto-Play mit animierter UI. Beide mit den
-Zahlen und einem kopierbaren Bericht. Das Beispiel ist Mitglied des
+Test mit 64 Stimmen und einem Auto-Play mit animierter UI. Zwei Regler
+verschieben den Loop der Region, die klingt, und ein Knopf schickt das Release
+eine Minute lang zehnmal je Sekunde an 2.000 Regionen und sagt, ob ein Render zu
+spät kam. Beide mit den Zahlen und einem kopierbaren Bericht. Das Beispiel ist Mitglied des
 Pub-Workspace dieses Repos. Das MIDI-Keyboard, das den Sampler spielt,
 liegt im Beispiel von
 [`aud_audio_with_midi`](https://github.com/audaudio/aud_audio_with_midi).
@@ -193,6 +195,8 @@ flutter test integration_test/engine_test.dart -d <device> \
 flutter test integration_test/sampler_test.dart -d <device> \
   --dart-define=AUD_WARMUP_SECONDS=1200 \
   --dart-define=AUD_MEASURE_SECONDS=600 --dart-define=AUD_ASSERT_BUDGETS=true
+# The loop and the 2,000 regions on the null device, silent
+flutter test integration_test/sampler_controls_test.dart -d <device>
 ```
 
 ## Grenzen

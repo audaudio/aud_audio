@@ -171,7 +171,9 @@ period; `AudLoadBudget.usage` returns an `AudLoadBudgetUsage`;
 with frequency and cutoff; and the SFZ sampler of `aud_dsp_sampler` with
 instruments generated on the device, a multi-touch keyboard, sustain,
 modulation, the load, a test of 64 voices and an auto-play with an animated
-UI. Both with the numbers and a copyable report. The example is a member
+UI. Two sliders move the loop of the region that sounds, and a button sends
+the release to 2,000 regions, ten times a second for a minute, and tells
+whether a render was late. Both with the numbers and a copyable report. The example is a member
 of the pub workspace of this repo. The MIDI keyboard that plays the sampler
 lives in the example of
 [`aud_audio_with_midi`](https://github.com/audaudio/aud_audio_with_midi).
@@ -187,6 +189,8 @@ flutter test integration_test/engine_test.dart -d <device> \
 flutter test integration_test/sampler_test.dart -d <device> \
   --dart-define=AUD_WARMUP_SECONDS=1200 \
   --dart-define=AUD_MEASURE_SECONDS=600 --dart-define=AUD_ASSERT_BUDGETS=true
+# The loop and the 2,000 regions on the null device, silent
+flutter test integration_test/sampler_controls_test.dart -d <device>
 ```
 
 ## Limitations
