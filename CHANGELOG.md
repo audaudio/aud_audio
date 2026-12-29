@@ -4,8 +4,41 @@
 
 ### Changed
 
-- Upgrade the SDK, the dependencies and the DNA
 - Tidy up a comment in the pubspec
+
+## 1.2.1 - 2026-12-26
+
+### Changed
+
+- Move a loop and send releases in the sampler example
+- Add two sliders for the loop of the region that sounds
+- Set the release of 2,000 regions ten times a second for a minute and show late callbacks and overruns
+- Require aud_dsp_sampler 1.1.0 for the example
+- Keep two runs of releases apart, describe the controls
+
+## 1.2.0 - 2026-12-25
+
+### Changed
+
+- Choose the devices and map the buses of the engine
+- Document the choice of devices and the maps
+- End a choice of a device also during an interruption
+
+## 1.1.0 - 2026-12-25
+
+### Changed
+
+- Open and close an input beside the running output
+- Show nodes the change of the stream as a gap
+- Document the input of the engine
+
+## 1.0.1 - 2026-12-25
+
+### Changed
+
+- Upgrade the SDK, the dependencies and the DNA
+- Raise Android Gradle plugin to 9.1.1, Kotlin 2.4.20
+- Describe the Android build versions in the blog
 
 ## 1.0.0 - 2026-11-14
 
@@ -57,7 +90,6 @@
 
 - Upgrade aud_midi and aud_midi_standard in the example
 
-
 ## 0.5.0 - 2026-10-28
 
 ### Changed
@@ -92,7 +124,6 @@
 
 - Keep test within the test_api that flutter_test pins
 
-
 ## 0.4.5 - 2026-10-24
 
 ### Changed
@@ -123,7 +154,6 @@
 - Add clearer words for the raised start units
 
 - The README says which start units ticket 30 raised
-
 
 ## 0.4.2 - 2026-10-14
 
@@ -164,7 +194,6 @@
 - The config names its broken assertion; AudLoadSample.fromJson after its constructor
 
 - The API of the governor and the inputs of the start budgets in the READMEs; the web fixture uses the governor
-
 
 ## 0.4.1 - 2026-10-13
 
@@ -232,7 +261,6 @@
 
 - Example: Bluetooth MIDI on Android needs the permissions to scan and to connect, or the location below Android 12
 
-
 ## 0.3.0 - 2026-10-12
 
 ### Added
@@ -296,7 +324,6 @@
 - README.md, README.de.md and example/README.md show the measuring command of sampler_test.dart with AUD_WARMUP_SECONDS
 
 - example/README.md describes both pages and both integration tests
-
 
 ## 0.2.0 - 2026-10-09
 

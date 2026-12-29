@@ -29,3 +29,4 @@ export 'src/aud_load_governor_config.dart';
 export 'src/aud_load_governor_state.dart';
 export 'src/aud_load_policy.dart';
 export 'src/aud_node_package.dart';
+export 'src/aud_routing.dart';

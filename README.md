@@ -98,6 +98,54 @@ print(engine.numbers.toJson());
 print(engine.report());
 ```
 
+The input opens beside the running output, on one clock; `graph.io` as a source
+then carries what it hears:
+
+```dart
+final engine = AudEngine(config: const AudEngineConfig(inputChannels: 1));
+engine.start();
+await engine.session.requestPermission();
+await engine.openInput();
+print(engine.roundTripFrames); // from a played sound back to the input
+await engine.closeInput();
+```
+
+The output fades out, the stream changes, the output fades in again; nodes,
+parameters, transport and the sample clock go on. `measurement` in the config
+asks iOS for an input without its processing. The app needs the permissions
+`aud_audio_io` names.
+
+The app chooses the devices while the engine plays, and maps several buses of
+`graph.io` to the channels of the device:
+
+```dart
+final engine = AudEngine(
+  config: const AudEngineConfig(outputBuses: [2, 2], inputBuses: [1, 1]),
+);
+engine.start();
+final interface = engine.devices.firstWhere((d) => d.maxInputChannels >= 5);
+if (engine.choosesOutput) await engine.chooseOutput(interface.id);
+await engine.openInput(deviceId: interface.id);
+// The inputs 1 and 5 on a bus each; bus 1 of the output on 3 and 4.
+engine.setInputMap(
+  AudChannelMap.consecutive(const [1, 1]).withBus(1, channels: 1, first: 4),
+);
+engine.setOutputMap(
+  AudChannelMap.stacked(const [2, 2]).withBus(1, channels: 2, first: 2),
+);
+engine.routingChanges.listen((routing) {
+  if (routing.outputFellBack) print('Now on ${routing.output?.name}');
+});
+```
+
+`routing` says what is chosen, what is in use and which routes of a map the
+device has no channel for; those stay silent. A device that goes gives way to
+the default one until the app chooses again. A map needs `outputBuses` or
+`inputBuses` in the config; without them the engine has one bus per direction,
+as before. On iOS the system chooses the output, and `chooseOutput` with an id
+throws. The platforms and what was tested are in the README of
+[`aud_audio_io`](https://github.com/audaudio/aud_audio_io).
+
 A governor keeps a budget of voices within what the device renders in its
 block (ticket 29). The app binds the budget of a DSP package - the voice
 budget of the sampler nodes of `aud_dsp_sampler` - to `AudLoadBudget`:
@@ -119,17 +167,18 @@ period; `AudLoadBudget.usage` returns an `AudLoadBudgetUsage`;
 `AudDeviceClass.key` names the device for a learned budget, and
 `AudDeviceClass.fromProbe` reads an `AudDeviceProbe` (tests).
 
-`example/` has two pages on one engine: oscillator -> filter -> output
-with frequency and cutoff; and the SFZ sampler of `aud_dsp_sampler` with
-instruments generated on the device, a multi-touch keyboard, sustain,
-modulation, the load, a test of 64 voices and an auto-play with an animated
-UI. Both with the numbers and a copyable report. The example is a member
-of the pub workspace of this repo. The MIDI keyboard that plays the sampler
-lives in the example of
+`example/` has two pages on one engine: oscillator -> filter -> output with
+frequency and cutoff; and the SFZ sampler of `aud_dsp_sampler` with instruments
+generated on the device, a multi-touch keyboard, sustain, modulation, the load,
+a test of 64 voices and an auto-play with an animated UI. Two sliders move the
+loop of the region that sounds, and a button sends the release to 2,000 regions,
+ten times a second for a minute, and tells whether a render was late. Both with
+the numbers and a copyable report. The example is a member of the pub workspace
+of this repo. The MIDI keyboard that plays the sampler lives in the example of
 [`aud_audio_with_midi`](https://github.com/audaudio/aud_audio_with_midi).
-`sampler_test.dart` measures the M1 budgets of ticket 17;
-`AUD_WARMUP_SECONDS` lets the auto-play warm the device up first, and only
-the xruns of the following `AUD_MEASURE_SECONDS` count:
+`sampler_test.dart` measures the M1 budgets of ticket 17; `AUD_WARMUP_SECONDS`
+lets the auto-play warm the device up first, and only the xruns of the following
+`AUD_MEASURE_SECONDS` count:
 
 ```bash
 cd example
@@ -139,6 +188,8 @@ flutter test integration_test/engine_test.dart -d <device> \
 flutter test integration_test/sampler_test.dart -d <device> \
   --dart-define=AUD_WARMUP_SECONDS=1200 \
   --dart-define=AUD_MEASURE_SECONDS=600 --dart-define=AUD_ASSERT_BUDGETS=true
+# The loop and the 2,000 regions on the null device, silent
+flutter test integration_test/sampler_controls_test.dart -d <device>
 ```
 
 ## Limitations
@@ -175,6 +226,15 @@ flutter test integration_test/sampler_test.dart -d <device> \
   suspends the graph, prepares it again, resumes it and acknowledges the
   format's generation to the stream. Interruptions and lost devices
   suspend the graph until the stream reports them over.
+- `openInput` and `closeInput` replace the stream: the graph fades its output
+  out, the output stream gives way to a duplex stream or back, and the new one
+  starts at the next sample position but one. The leap of one frame tells a
+  node that records that the signal broke. A failed change brings the old
+  stream back.
+- `chooseOutput` and `chooseInput` keep the stream: the output fades out, the
+  stream reopens on the other device, the graph is prepared when the rate is
+  another one, and the output fades in. A device that does not open leaves the
+  engine on the last one.
 - Shutdown reverses start-up: stream, graph, session. Before, the engine
   tells its extensions (`AudEngineExtension`, e.g. the MIDI bridge of
   [`aud_audio_with_midi`](https://github.com/audaudio/aud_audio_with_midi)), newest
