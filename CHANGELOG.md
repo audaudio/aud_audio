@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2 - 2026-12-30
+
+### Changed
+
+- Tidy up a comment in the pubspec
+
 ## 1.2.1 - 2026-12-26
 
 ### Changed
